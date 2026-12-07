@@ -254,8 +254,9 @@ the app locally and can stop on a keychain prompt.
   `make -C QuickInterviewEditor generate` first and commit the `.xcodeproj` it
   writes (but not unrelated `.xcscheme` churn).
 - Python (`logic_markers/`, `cut_suggester/`, `tests/`):
-  `~/playola/logic-utils/.venv/bin/python -m pytest -q`. Never symlink a `.venv`
-  into the worktree.
+  `make pytest`. Like CI, it uses Python 3.12 and only `requirements-test.txt`,
+  in a venv it builds once under `$TMPDIR`. Never symlink a `.venv` into the
+  worktree.
 - Release notes: `ruby packaging/changelog.rb validate changelog.d`.
 
 **Proof (evidence).** This is a native macOS app: there are no HTTP routes and no
