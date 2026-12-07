@@ -30,7 +30,7 @@ XCODEBUILD_TEST = xcodebuild test \
 	-scheme PlayolaInterviewEditor \
 	-destination 'platform=macOS' \
 	CODE_SIGNING_ALLOWED=NO \
-	$(if $(DERIVED_DATA),-derivedDataPath $(DERIVED_DATA),)
+	$(if $(DERIVED_DATA),-derivedDataPath "$(DERIVED_DATA)",)
 
 test-fast:
 	$(XCODEBUILD_TEST) $(if $(ONLY),-only-testing:$(ONLY),)
