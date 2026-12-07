@@ -16,8 +16,11 @@ The harness is skipped in normal test runs; it only runs when `OUT` is set.
 
 Every model is built from `Fixtures` (`QuickInterviewEditorTests/Support/Fixtures.swift`)
 inside `withDependencies`, so the WhisperX engine, Anthropic (`cut_suggester`), the
-Playola API and Sparkle are never called. Every feature is therefore always on:
-put the model in the state the design shows. Most clients' `testValue` fails the
+Playola API and Sparkle are never called. Features gated on outside state still need
+that state in fixtures — for example, automatic cut suggestions start only when an
+Anthropic API key resolves, so rendering a suggestions state needs
+`$0.keychain = .inMemory("...")` and a `$0.cutSuggest` stub (as in
+`SuggestionRunModelTests` and `ProjectModelTests`). Most clients' `testValue` fails the
 test when it is used, so give a view whatever its `.task` calls needs, such as
 `$0.waveform = .previewValue`, and await the load before rendering.
 
