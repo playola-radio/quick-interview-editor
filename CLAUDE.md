@@ -31,7 +31,8 @@ Rough mapping:
 - Asserting on enum cases with associated values → `pfw-case-paths`
 - SwiftUI views (bindings, `@State` init, modern patterns) → `pfw-modern-swiftui`
 - Error reporting (`reportIssue`, `withErrorReporting`) → `pfw-issue-reporting`
-- Snapshot testing → `pfw-snapshot-testing`
+- Rendering screens to PNG for a PR's proof → no snapshot library; use the
+  `ScreenRenders` harness (see `## QA`)
 
 If you dispatch subagents, instruct each one to invoke the relevant `pfw-*`
 skills before writing code and to list them in its checklist.
@@ -230,11 +231,52 @@ holds no logic, testing the model tests the behavior.
   NOT reach for an SPM/`swift test` split to go faster regardless — the ~9s
   test-execution floor caps the gain (see `plans/speed-up-swift-test-builds.md`).
 - **Do NOT run `xcodegen generate` between test runs** — it busts DerivedData and
-  forces a near-cold rebuild. Regenerate only when `project.yml` changes.
-- **Use `make test` (fastlane) for pre-push / CI-parity checks**, not for the
-  inner loop. Note it signs **locally** but disables signing in CI (the Fastfile
-  adds `CODE_SIGNING_ALLOWED=NO` when `ENV['CI']`). Still run `make format-check`
-  + `make lint` before pushing.
+  forces a near-cold rebuild. Regenerate only when `project.yml` changes or Swift
+  files are added, removed or renamed (the tracked `.xcodeproj` lists every file).
+- **`make test` (fastlane) is for a person at the keyboard** wanting CI parity. It
+  signs **locally** (keychain prompts) but disables signing in CI (the Fastfile
+  adds `CODE_SIGNING_ALLOWED=NO` when `ENV['CI']`). Unattended agents follow
+  `## QA` instead.
+
+---
+
+## QA
+
+Every command runs from the repo root. Never run `make test` unattended: it signs
+the app locally and can stop on a keychain prompt.
+
+**Before every commit**, for whatever the change touches:
+
+- Swift: `make -C QuickInterviewEditor test-fast DERIVED_DATA="$TMPDIR/DerivedData"`
+  (focus one suite with `ONLY=PlayolaInterviewEditorTests/<Suite>`), then
+  `make -C QuickInterviewEditor format-check` and `make -C QuickInterviewEditor lint`.
+- Added, removed or renamed a Swift file, or changed `project.yml`: run
+  `make -C QuickInterviewEditor generate` first and commit the `.xcodeproj` it
+  writes (but not unrelated `.xcscheme` churn).
+- Python (`logic_markers/`, `cut_suggester/`, `tests/`):
+  `make pytest`. Like CI, it uses Python 3.12 and only `requirements-test.txt`,
+  in a venv it builds once under `$TMPDIR`. Never symlink a `.venv` into the
+  worktree.
+- Release notes: `ruby packaging/changelog.rb validate changelog.d`.
+
+**Proof (evidence).** This is a native macOS app: there are no HTTP routes and no
+video. The proof for any PR that changes a screen — including every `Done when`
+item — is PNG renders of the changed screens, recorded by the `ScreenRenders`
+harness (`factory/DEMO.md`):
+
+1. Add or update a case in
+   `QuickInterviewEditor/QuickInterviewEditorTests/ScreenRenders/ScreenRenders.swift`
+   for each changed screen and state, named `<screen>--<state>` after the design's
+   screenshots.
+2. `make -C QuickInterviewEditor screens OUT="$TMPDIR/evidence" DERIVED_DATA="$TMPDIR/DerivedData"`
+3. Look at each PNG, then write `$TMPDIR/evidence/evidence.json` listing them with
+   paths relative to that folder:
+   `{"files":[{"file":"editor--loaded.png","kind":"visual","caption":"…"}]}`.
+
+Re-render and update the manifest whenever a later fix changes a screen. A PR that
+changes no screen writes no manifest. Missing video or `functional` evidence is
+never a blocker here: never stop with `demo env does not enable this feature:` for
+it, and don't flag PNG-only proof as missing video in review.
 
 ---
 

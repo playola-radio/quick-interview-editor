@@ -1,0 +1,15 @@
+{
+  "approver": "briankeane",
+  "reviewBot": "greptile",
+  "skills": [
+    "pfw-observable-models",
+    "pfw-dependencies",
+    "pfw-testing",
+    "pfw-custom-dump",
+    "pfw-sharing",
+    "pfw-identified-collections",
+    "pfw-case-paths",
+    "pfw-modern-swiftui",
+    "pfw-issue-reporting"
+  ]
+}
