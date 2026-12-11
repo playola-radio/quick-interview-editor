@@ -16,7 +16,7 @@ window closed. Every Swift change follows the repo's `CLAUDE.md`:
 - views hold no logic;
 - tests use Swift Testing with `expectNoDifference`, and never `Task.sleep`;
 - every PR adds one `changelog.d/<name>.md` fragment and never edits `CHANGELOG.md`;
-- run `make test-fast`, `make format-check` and `make lint` before pushing. `project.pbxproj` is checked in, so run `make generate` in `QuickInterviewEditor/` after adding or deleting Swift files (every PR here does), and commit the result.
+- run `make -C QuickInterviewEditor test-fast`, `make -C QuickInterviewEditor format-check` and `make -C QuickInterviewEditor lint` before pushing. `project.pbxproj` is checked in, so run `make -C QuickInterviewEditor generate` after adding or deleting Swift files (every PR here does), and commit the result.
 
 The Playola server is our own, and DEBUG builds can already point at a locally run server
 (`PlayolaEnvironment.local`), so no demo stand-in is needed.
@@ -107,9 +107,9 @@ the Sourcetapes window owns signing in.
 - - `testValue` uses `unimplemented`. Update the three `PlayolaAPIClient(exchangeCode:currentUser:)`
 - calls in `PlayolaSessionModelTests.swift` to pass `sourceTapes: { _, _, _ in [] }`.
 - - Add `extension PlayolaAPIClient { func allSourceTapes(_ env:, _ token:) async throws ->
-- [SourceTape] }`. It pages with offsets 0, 100, 200… until a page has fewer than 100 items, and drops repeated ids
+- (tapes: [SourceTape], spannedMultiplePages: Bool) }`. It pages with offsets 0, 100, 200… until a page has fewer than 100 items, drops repeated ids
 - (keeping the first), because a sourcetape added mid-check can shift a later page and repeat an
-- item.
+- item, and reports `spannedMultiplePages` as true when more than one page was fetched.
 - **Stored list.** New `Models/SourcetapeList.swift`:
 - - `struct SourcetapeList: Codable, Equatable { var schemaVersion = 1; var lastCheckedAt: Date?;
 - var sourcetapes: IdentifiedArrayOf<SourcetapeEntry> }`;
@@ -184,8 +184,12 @@ the Sourcetapes window owns signing in.
 - `retryLoadingUser()` leaves `userLoadFailed` true while it runs, the loop does not cancel it,
 - and the shown list is never cleared.
 - - If the status is `.signedIn(nil)` without `userLoadFailed`, it returns without any request.
-- - Otherwise it reads the token with `tokenStore.load(environment)`, calls `allSourceTapes`, merges,
-- deletes the `.pie` of each `removedUnopenedIDs` entry when one exists (`FileManager.removeItem`,
+- - Otherwise it reads the token with `tokenStore.load(environment)` and calls `allSourceTapes`.
+- If the scan spanned more than one page (`spannedMultiplePages`) and any known id in `list.sourcetapes`
+- is missing from the first scan, it runs `allSourceTapes` once more within the same check and
+- passes the union of both scans (keeping the second scan's copy on duplicates) to `merging`, so
+- only ids missing from both scans are treated as removed. Single-page scans (fewer than 100 items)
+- are atomic and need no second scan. It then deletes the `.pie` of each `removedUnopenedIDs` entry when one exists (`FileManager.removeItem`,
 - logged on failure through `AppLog`), and sets `lastCheckedAt = date.now`.
 - - It ignores a second call while one runs.
 - - On `.unauthorized` it calls `session.handleUnauthorized`; any other error sets
@@ -194,8 +198,16 @@ the Sourcetapes window owns signing in.
 - `continuousClock`: 1 hour after a success, 5 minutes after a failure. When the sleep ends it sets
 - `checkTask = Task { await checkNow() }` and returns, so a check never runs inside `scheduleTask`.
 - - **Done actions.** `markDone(_ id:)` and `markNotDone(_ id:)` write `doneAt` through
-- `listStorage.withLock`. PR 2 adds the processing side effects to them. `markOpened(_ id:)` sets
-- `wasOpened = true` the same way.
+- `listStorage.withLock`. PR 2 adds the processing side effects to them. `markOpened(_ id:) async -> MarkOpenedResult`
+- (`.marked` / `.alreadyOpened` / `.failed`) checks `list.sourcetapes[id: id]?.wasOpened` before
+- mutating: if the entry is missing it returns `.failed`, and if `wasOpened` is already `true` it
+- does not write or revert anything and returns `.alreadyOpened`. Only when transitioning
+- `wasOpened` from `false` to `true` does it write `wasOpened = true` via `listStorage.withLock` and
+- flush it to `sourcetapes.json` with `try await listStorage.save()` (the way a write failure is
+- detected, since `withLock` does not throw and `FileStorageKey` can debounce); if `save()` throws,
+- it reverts `wasOpened` to `false` in memory and returns `.failed`, otherwise `.marked`.
+- `revertOpened(_ id:) async` sets `wasOpened = false` via `listStorage.withLock` and calls
+- `try? await listStorage.save()`.
 - - **Other helpers.** `projectExists(_ id:) -> Bool` (`FileManager` check on `projectURL(for:)`), and
 - `isCheckNowEnabled`: the status is `.signedIn`, `!isChecking`, and not "signed in, loading
 - `/v1/users/me`" (`.signedIn(nil)` with `!userLoadFailed`), which counts as checking, so Check Now
@@ -329,8 +341,8 @@ the Sourcetapes window owns signing in.
 - - the request has path `/v1/users/me/source-tapes`, query `limit=100&offset=200` and the bearer
 - header;
 - - a 401 throws `.unauthorized`;
-- - `allSourceTapes` stops after a page of fewer than 100, joining 100 + 37 items, and drops an id
-- that repeats across pages;
+- - `allSourceTapes` stops after a page of fewer than 100, joining 100 + 37 items, drops an id
+- that repeats across pages, and reports `spannedMultiplePages` as true for 2+ pages and false for a single page;
 - - the existing `currentUser` test uses a UUID id.
 - `TESTS/Models/SourcetapeListTests.swift`:
 - - merge adds new entries;
@@ -373,6 +385,9 @@ the Sourcetapes window owns signing in.
 - - a 401 signs out through `handleUnauthorized`;
 - - a second `checkNow` during a check is ignored, and a `checkNow()` entered from an already-cancelled
 - task returns without touching `isChecking` or the newer `checkTask`;
+- - when an assignment disappears between page requests on a multi-page scan so a shifted item is
+- missed by the first scan, `checkNow()` runs a second scan and does not remove the shifted item
+- (while an item missing from both scans is removed); a single-page scan (< 100 items) does not run a second scan;
 - - another user or another environment uses another folder;
 - - `markDone` / `markNotDone` write `doneAt`;
 - - `isCheckNowEnabled` is false while restoring, signed out, checking, and signed in with the user
@@ -485,8 +500,9 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - `BuildRequest { audioURL, name, policy: CachePolicy, stagingDirectory, includeSuggestions }`.
 - `BuildProgress` is `.transcribing(Double)` or `.findingSuggestions`, and the returned URL is a
 - complete `.pie` in staging. It is a structured async call (like `addSuggestions`), not a stream, so
-- cancelling the caller's task cancels the build directly, awaits `SuggestionRunModel`'s teardown and
-- the `defer` cleanup before `build` returns, and throws `CancellationError`.
+- cancelling the caller's task cancels the build directly, awaits `SuggestionRunModel`'s teardown,
+- the async journal-discard cleanup, and the `defer` canonical-audio cleanup before `build` returns,
+- and throws `CancellationError`.
 - - `.transcribing`'s value is one number in `0...1` across all engine phases. `validPhaseIndex` is
 - 1-based (`1...phaseCount`), so it is `(Double(phaseIndex - 1) + min(max(fraction ?? 0, 0), 1)) /
 - Double(phaseCount)` from `EngineProgress.validPhaseIndex`, `phaseCount` and `fraction`, clamped to
@@ -532,9 +548,12 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - - Anything other than a finished, applied run throws `SourcetapeBuildError.suggestions(message)`:
 - `.failed`, `.needsRetry` (what a recoverable failure becomes), `.paused`, `.needsNumbering`, or
 - `suggestionBatch == nil`.
-- - In a `defer` it discards its recovery journal. Before encoding it clears
-- `unfinishedSuggestionRun` and `suggestionRecoveryOwnerID` on the document state, so a built
-- project never opens with suggestions locked.
+- - Instead of a synchronous `defer` (since `SuggestionRecoveryClient.discard` is `async throws`),
+- wrap the suggestion run in explicit `do/catch` async cleanup that awaits
+- `try? await isolatedRecovery.discard(owner, runID)` on both success and failure/cancellation paths
+- before returning or rethrowing, so journal discard finishes before `build` / `addSuggestions`
+- returns. Before encoding it clears `unfinishedSuggestionRun` and `suggestionRecoveryOwnerID` on
+- the document state, so a built project never opens with suggestions locked.
 - - Finally it writes the package with `ProjectPackage.encode(file:plan:audio: FileWrapper(url:))`
 - and `.write(to:)` into staging, and in a `defer` calls `canonicalAudioStore.remove(...)` on the
 - canonical audio the transcription left in `Caches/Canonical/`, so it does not pile up.
@@ -545,10 +564,20 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - **Processing in `SourcetapeInbox`**, one sourcetape at a time. `SourcetapeInbox.init` also takes
 - the `launch` model. A single runner loop, `processingTask`, picks the next entry and awaits one
 - child task for it, `currentItemTask`, remembering `currentItemID`. A key backfill (below) runs as an
-- item the same way. `wakeRunner()` starts the loop only when `processingTask` is nil, so two checks, a
-- Retry or a backfill never start a second pipeline. Sign-out and environment changes cancel it, in
-- the same place `appLaunched()` cancels `checkTask`, and reset `statuses = [:]`, `pausedForDisk =
-- false`, `availableDiskBytes = nil` and `skippedUntilNextCheck = []` next to PR 1's resets.
+- item the same way. `wakeRunner()` starts `processingTask` only when `processingTask == nil`,
+- capturing `generation` and `let previous = previousProcessingTask` (`previousProcessingTask = nil`),
+- so two checks, a Retry or a backfill never start a second pipeline. At the start of
+- `processingTask`, it runs `await previous?.value` before picking entries (matching
+- `ProjectModel.beginTranscription`) so a fast sign-out/sign-in for the same user cannot race the
+- previous item's `staging/<id>/` cleanup, and its `defer` clears
+- `if self.generation == capturedGeneration { self.processingTask = nil }` (matching PR 1's
+- `isChecking` pattern). Sign-out and environment changes in `appLaunched()` (next to PR 1's
+- `checkTask` cancel and resets) cancel both `currentItemTask` and `processingTask`, save
+- `previousProcessingTask` only when `processingTask` is non-nil (`if let running = processingTask {
+- previousProcessingTask = running }`, so intermediate `.signedIn(nil)` / `.restoring` emissions
+- do not overwrite the unwinding task handle with `nil`), clear `processingTask = nil`,
+- `currentItemTask = nil` and `currentItemID = nil`, and reset `statuses = [:]`, `pausedForDisk = false`,
+- `availableDiskBytes = nil` and `skippedUntilNextCheck = []`.
 - - **Queue order.** Entries that are not done, have no `projectURL(for:)` file, have no recorded
 - failure, are not in `skippedUntilNextCheck`, and are not `.waitingForModels` while
 - `launch.phase != .ready`, newest `createdAt` first. When `lastCheckFailed` is true or the user is
@@ -580,7 +609,9 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - with `keychain` / `environment`, the same as `CutSuggestionsPageModel.resolvedAPIKey`). The
 - runner awaits `build` inside `currentItemTask` and its `onProgress` callback sets
 - `statuses[id]` to `.transcribing(N)` ("Transcribing · N%"), then `.findingSuggestions`
-- ("Finding cut suggestions"), hopping to the main actor to write it.
+- ("Finding cut suggestions"), hopping to the main actor to write it only when
+- `currentItemID == id`, `generation == capturedGeneration`, and
+- `!(currentItemTask?.isCancelled ?? true)`.
 - 6. Before committing, confirm `folder` is still the captured folder and the entry still exists
 - with `doneAt == nil`. If not, delete `staging/<id>/` and stop. Otherwise create
 - `folder.projectsURL` if needed, move the staged `.pie` to `projects/<id>.pie` with
@@ -590,7 +621,10 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - waiting sourcetape is marked done or removed on Playola, or when a later check finds space.
 - - **Status values.** The in-memory `statuses: [UUID: ProcessingStatus]` holds `.downloading(Double)`,
 - `.waitingForModels`, `.transcribing(Double)`, `.findingSuggestions` and
-- `.failed(Step, String)`.
+- `.failed(Step, String)`. Clear any transient in-progress `statuses[id]` (`.downloading`,
+- `.transcribing`, `.findingSuggestions`) — preserving only `.waitingForModels` and `.failed`
+- (and guarding by `generation`) — whenever an item pauses for disk in Step 5, commits in Step 6
+- or key backfill, discards a backfill result on a pre-replace guard, or exits cancelled.
 - - **Failures.** A failure records `.failed` and the runner moves on, but only when `!Task.isCancelled`:
 - a cancelled item (mark done, removal on Playola, sign-out, Process Again) never records a status. A transcription or suggestions
 - failure keeps `staging/<id>/` so Retry does not download again; a download failure leaves nothing
@@ -603,35 +637,41 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - `markOpened(id)` and `apiKeyMayHaveChanged()` also call `wakeRunner()` when `pausedForDisk` is
 - true, so the runner re-evaluates and the disk-pause rule below clears the banner at once.
 - `markNotDone(id)` calls `wakeRunner()` so the sourcetape starts at once.
-- - **Removed on Playola.** For every id in the merge's `removedUnopenedIDs`, `checkNow()` also cancels
-- `currentItemTask` if that id is the current item, deletes `staging/<id>/`, and clears the
-- id's `statuses` entry and its `skippedUntilNextCheck` entry (whether or not a `.pie` exists), so a removed sourcetape does not keep about 1 GB of audio. It then calls
+- - **Removed on Playola.** For every id in the merge's `removedUnopenedIDs`, `checkNow()` cancels
+- `currentItemTask` if `id == currentItemID` and lets the runner's own cleanup delete `staging/<id>/`
+- (matching `markDone(id)`); when `id != currentItemID`, it deletes `staging/<id>/` synchronously.
+- In both cases it clears the id's `statuses` entry and its `skippedUntilNextCheck` entry (whether or
+- not a `.pie` exists), so a removed sourcetape does not keep about 1 GB of audio. It then calls
 - `wakeRunner()`.
 - - **Disk Try Again.** `diskTryAgainTapped()` re-reads the free space (updating `availableDiskBytes`,
 - which works offline), clears `pausedForDisk` when there is enough, and wakes the runner.
 - - **Launch.** `folder` is nil at launch until sign-in resolves, so the sweep runs when a folder is
-- first set: the inbox keeps `cleanedStagingFolders: Set<SourcetapeFolder>` and empties a folder's
-- `staging/` only if it is not in the set, then inserts it. So each folder's `staging/` is emptied at
-- most once per app launch, and a later offline-to-online change of `folder` for the same user never
-- wipes an in-session download. A download that was waiting for models is not kept across a
-- relaunch.
+- first set: the inbox keeps `cleanedStagingFolders: Set<SourcetapeFolder>` and sweeps a folder's
+- `staging/` only if it is not in the set, then inserts it. Because another app instance may be
+- running, the sweep deletes only `staging/<id>/` folders whose `contentModificationDate` is older
+- than `CanonicalAudioStore.staleAfter` (7 days, using `date.now`; a folder whose modification date
+- cannot be read is kept), at most once per folder per launch. A running second instance's fresh
+- staging folder survives, and a later offline-to-online change of `folder` for the same user never
+- wipes an in-session download.
 - - **Retry after a suggestions failure.** It re-runs the build with `.useCache` on the staged audio;
 - the transcript comes from the cache.
-- **Key backfill.** `SourcetapeInbox.hasAPIKey` is observable and set by `apiKeyMayHaveChanged()`,
-- which re-resolves the key. It is called at launch, at every check, and whenever any `SettingsModel`
-- saves or clears the key. The mechanism is a notification, so it does not depend on which
-- `SettingsModel` instance saved: add `static let apiKeyDidChange = Notification.Name(...)` in
-- `SettingsModel.swift` and have `SettingsModel` post it on its injected `notificationCenter` right next to
-- each existing `onSaved?()` call (its save and its clear). Both `SettingsModel` and `SourcetapeInbox` get
+- **Key backfill.** `SourcetapeInbox.hasAPIKey` is observable and set by
+- `apiKeyMayHaveChanged(keyChanged: Bool = false)`, which re-resolves the key. It is called at
+- launch, after a check succeeds (never on a failed check), and whenever any `SettingsModel` saves or
+- clears the key. The mechanism is a notification, so it does not depend on which `SettingsModel`
+- instance saved: add `static let apiKeyDidChange = Notification.Name(...)` in `SettingsModel.swift`
+- and have `SettingsModel` post it on its injected `notificationCenter` right next to each existing
+- `onSaved?()` call (its save and its clear). Both `SettingsModel` and `SourcetapeInbox` get
 - `@Dependency(\.notificationCenter)`, a new `NotificationCenter` dependency key (in
 - `Core/NotificationCenterDependency.swift`) whose `liveValue` is `.default` and whose `testValue` is a
-- fresh `NotificationCenter()`, so parallel tests never see each other's posts. `SourcetapeInbox.appLaunched()` runs one
-- more concurrent child task that iterates `notificationCenter.notifications(named:
-- SettingsModel.apiKeyDidChange)` and calls `apiKeyMayHaveChanged()` for each. So the Settings window and
-- the `SettingsModel` sheet that `CutSuggestionsPageModel.addAPIKeyTapped()` creates (the
-- "Ready · no suggestions (no API key)" onboarding path) both update the banner and start the backfill
-- at once. No change to either call site is needed. `apiKeyMayHaveChanged()` also clears every
-- `.failed(.suggestions, _)` status.
+- fresh `NotificationCenter()`, so parallel tests never see each other's posts.
+- `SourcetapeInbox.appLaunched()` runs one more concurrent child task that iterates
+- `notificationCenter.notifications(named: SettingsModel.apiKeyDidChange)` and calls
+- `apiKeyMayHaveChanged(keyChanged: true)` for each. So the Settings window and the `SettingsModel`
+- sheet that `CutSuggestionsPageModel.addAPIKeyTapped()` creates (the "Ready · no suggestions (no API
+- key)" onboarding path) both update the banner and start the backfill at once. No change to either
+- call site is needed. `apiKeyMayHaveChanged` clears `.failed(.suggestions, _)` statuses only when
+- `keyChanged` is `true` or `hasAPIKey` transitioned from `false` to `true`.
 - - When a key now resolves, the backfill runs as an item of the same runner loop, after the queue is
 - empty. It picks each entry with `doneAt == nil`, `!removedFromPlayola`, `!wasOpened`, no recorded
 - failure, and a `.pie` whose `suggestionBatch == nil` and `cutSuggestions.isEmpty`. For each it
@@ -639,15 +679,19 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - .findingSuggestions`, and calls `addSuggestions`. It deletes `staging/<id>/` in a `defer`,
 - whether the run succeeded, failed or was thrown away. On error it sets `statuses[id] =
 - .failed(.suggestions, reason)`, so a failing backfill is not retried in a loop. The failure is
-- cleared by the next check, by `apiKeyMayHaveChanged()` or by `retryTapped(id)`.
+- cleared by the next successful check, by `apiKeyMayHaveChanged(keyChanged: true)` (or when
+- `hasAPIKey` transitions `false -> true`), or by `retryTapped(id)`.
 - `retryTapped(id)` for a suggestions failure whose `.pie` already exists wakes the backfill for
 - that id, and for one whose `.pie` does not exist rebuilds from the staged audio.
-- - `markOpened(id)` cancels `currentItemTask` when `currentItemID == id` and clears `statuses[id]` if
-- it was `.findingSuggestions`, so a superseded backfill stops at once and the row goes straight to
-- "In progress · edited …".
-- - Just before `FileManager.replaceItemAt` the backfill checks `!wasOpened &&
-- !documentOpener.isOpen(projectURL)`; if not, it throws the result away. PR 4's `processAgain`
-- cancels a backfill that is working on the same id, because it is the `currentItemTask`.
+- - `markOpened(id)` cancels `currentItemTask` when `currentItemID == id` and unconditionally clears
+- `statuses[id] = nil` (not only when it is `.findingSuggestions`) only after `listStorage.save()`
+- succeeds, so a write failure leaves an in-flight backfill alone and the row stays "Ready", while
+- a successful open also clears any stale `.failed(.suggestions, _)` status.
+- - Just before `FileManager.replaceItemAt` the backfill requires `!Task.isCancelled`,
+- `folder == capturedFolder`, that the entry still exists with `doneAt == nil &&
+- !removedFromPlayola && !wasOpened`, and `!documentOpener.isOpen(projectURL)`; if not, it throws
+- the result away. PR 4's `processAgain` cancels a backfill that is working on the same id, because
+- it is the `currentItemTask`.
 - - After every committed or replaced `.pie` the inbox bumps `summaryRevision` (observable). The page
 - model reads it, so its cached row summaries refresh and the row leaves "Ready · no suggestions
 - (no API key)".
@@ -672,10 +716,17 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - open document to the front. If that throws, the live value shows the standard macOS error with
 - `NSDocumentController.shared.presentError(error)` and returns false, so a damaged `.pie` is
 - reported rather than silently ignored. Also `isOpen: @MainActor (URL) -> Bool`
-- (`NSDocumentController.shared.document(for:) != nil`). `SourcetapesPageModel.openTapped(_ id:)`
-- calls `open` first and calls `inbox.markOpened(id)` only when it returned true, so a failed open
-- never flips the row to "In progress". A sourcetape window is never held behind model setup (PR 1's
-- `showsModelSetup(for:)`).
+- (`NSDocumentController.shared.document(for:) != nil`). `SourcetapesPageModel` introduces
+- `presentedAlert` (with an error case) and `SourcetapesPageView` attaches `.alert(...)` to
+- present it. `SourcetapesPageModel.openTapped(_ id:)` guards
+- `let folder = inbox.folder, inbox.projectExists(id)` (returning immediately when no `.pie` exists),
+- then calls `await inbox.markOpened(id)` first to ensure `wasOpened = true`
+- is written to `sourcetapes.json` before opening the document. If that returns `.failed`, it does
+- not call `open` and sets `presentedAlert` to that error case. Otherwise it calls
+- `await documentOpener.open(url)`, and if `open` returns `false`, it calls
+- `await inbox.revertOpened(id)` only when `markOpened` returned `.marked` (it flipped `wasOpened`
+- from `false` to `true`) and `inbox.folder` still matches the captured folder. A sourcetape window
+- is never held behind model setup (PR 1's `showsModelSetup(for:)`).
 - **Rows** (`SourcetapesPageModel`): add the A1 / A6 / A9 statuses.
 - - "Ready · 9 suggestions" (or "Ready · 1 suggestion"), "Ready · no suggestions (no API key)" and
 - "In progress · edited yesterday" come from a new `ProjectPackage.readSummary(at:) ->
@@ -750,7 +801,8 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - `staging/<id>/`: `speechModelsReady()` builds the older staged entry and does not stop on the
 - newer one;
 - - under 5 GB pauses without downloading, Try Again re-reads the free space (also offline) and
-- resumes, and the disk is checked again before transcription;
+- resumes, and the disk is checked again before transcription (clearing any transient `.downloading`
+- status so `statuses[id] == nil`);
 - - while models are not ready the first sourcetape downloads and waits, the second downloads too
 - (the runner does not pick the waiting first one again), and `speechModelsReady` builds both
 - without downloading again, even with `lastCheckFailed`;
@@ -760,13 +812,18 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - creates) calls `apiKeyMayHaveChanged()`; a post on another center does not;
 - - a key appearing (from `apiKeyMayHaveChanged`) backfills unopened ready ones,
 - skips opened ones, done ones, removed ones and ones whose window is open, throws away a result if
-- the sourcetape was opened meanwhile, and bumps `summaryRevision`;
+- the sourcetape was opened, marked done, removed on Playola, or the folder/session changed
+- meanwhile, clears `.findingSuggestions` (`statuses[id] == nil`) on completion, discard, or
+- cancellation, and bumps `summaryRevision`;
 - - a backfill that fails records `.failed(.suggestions, reason)` and is not retried until the next
-- check, `retryTapped(id)` or `apiKeyMayHaveChanged()`; `staging/<id>/` is gone after success,
-- failure and a thrown-away result; a backfill under 5 GB pauses instead of running;
+- successful check, `retryTapped(id)` or `apiKeyMayHaveChanged(keyChanged: true)` (or
+- `hasAPIKey` transitioning `false -> true`); a failed check (e.g. the 5-minute offline loop)
+- does not call `apiKeyMayHaveChanged()` or clear `.failed(.suggestions, _)`; `staging/<id>/` is gone
+- after success, failure and a thrown-away result; a backfill under 5 GB pauses instead of running;
 - - a backfill and a normal run never overlap;
 - - `markOpened(id)` while a backfill runs on `id` cancels it, clears its `.findingSuggestions` status
-- and commits nothing;
+- and commits nothing; `markOpened(id)` on a row with `.failed(.suggestions, _)` clears that
+- status as well;
 - - marking done mid-processing commits nothing, deletes the staging folder and the runner moves on
 - to the next queued sourcetape; marking not done starts it at once;
 - - marking done a sourcetape that is not the current item deletes its staging folder and leaves the
@@ -777,14 +834,27 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - - while `pausedForDisk`, marking the last waiting sourcetape Done, opening the only backfill-pending
 - one (`markOpened`), or removing the API key clears `pausedForDisk` at once;
 - - a removed-on-Playola unopened sourcetape with staged audio has its `staging/<id>/` and status
-- cleared by the check, and a running build for it is cancelled;
+- cleared by the check, and a running build for it has `currentItemTask` cancelled without deleting
+- `staging/<id>/` out from under its teardown; an `onProgress` main-actor hop arriving after
+- `markDone(id)`, `removedUnopenedIDs`, or sign-out leaves `statuses[id]` cleared;
 - - the banner clears: `pausedForDisk` goes false on the next check that finds space, and when the
 - last waiting sourcetape is marked done or removed;
 - - signing out mid-processing cancels it, commits nothing and resets `statuses`, `pausedForDisk`
 - and `skippedUntilNextCheck`;
+- - switching environments (or signing out and back in as the same user, including across
+- intermediate `.signedIn(nil)` / `.restoring` emissions) mid-processing cancels both
+- `currentItemTask` and `processingTask`, resets state, and awaits the previous loop's teardown
+- before starting the new loop so `staging/<id>/` cleanup never races;
 - - the commit creates `projects/` when it is missing;
 - - an entry that disappears mid-processing is not moved into `projects/`;
-- - `staging/` is emptied the first time a folder is set after launch, and not again when the same folder is set again (offline to online, or sign-out and back in) while a staged download exists;
+- - on launch, a fresh `staging/<id>/` folder survives the sweep while one older than
+- `CanonicalAudioStore.staleAfter` is removed, and the sweep runs at most once per folder per launch
+- (not again when the same folder is set after offline-to-online or sign-out and back in);
+- - `markOpened(id)` detects a `sourcetapes.json` write failure via `listStorage.save()`, reverts
+- `wasOpened` in memory, and does not cancel a running backfill;
+- - `markOpened(id)` on an already-opened sourcetape (`wasOpened == true`) does not write
+- `sourcetapes.json` or revert `wasOpened` even if `listStorage.save()` would throw, returning
+- `.alreadyOpened`;
 - - the commit is a move into `projects/`.
 - `TESTS/Views/Pages/Sourcetapes/SourcetapesPageTests.swift` (added to):
 - - every A1, A6 and A9 status string and tone, including "1 suggestion";
@@ -795,8 +865,13 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - suggestions" or the backfill status with one;
 - - Open is enabled for ready, in-progress, removed and processed done rows, and disabled for waiting,
 - downloading, failed and unprocessed done rows;
-- - `openTapped(id)` calls the opener and sets `wasOpened` only when it returns true; a false result
-- leaves `wasOpened` alone;
+- - `openTapped(id)` on a waiting, downloading, failed, or unprocessed done row returns immediately
+- without calling `markOpened` or `documentOpener.open`;
+- - `openTapped(id)` writes `wasOpened = true` before calling the opener; a write failure does not
+- call the opener and shows `presentedAlert`, and an opener failure (`false`) reverts `wasOpened` to
+- `false`;
+- - `openTapped(id)` on an already-opened sourcetape (`wasOpened == true`) leaves `wasOpened == true`
+- when `open` returns `false` or when `save()` would throw;
 - - a row summary refreshes after `summaryRevision` changes.
 - `TESTS/Views/Pages/Settings/SettingsModelTests.swift`: saving a key and clearing a key each post
 - `SettingsModel.apiKeyDidChange` on the injected `NotificationCenter` (each test overrides it with its
@@ -853,7 +928,9 @@ Move To… and the Option-key Save As… are greyed for it, and it never shows i
 - window stays open, the original done date is not overwritten, and `close` is not called. The view
 - and the menu only show `markDoneButtonTitle` and `markDoneMenuTitle` and call this one action.
 - **Opener client.** `DocumentOpenerClient`:
-- - add `close: @MainActor (URL) async -> Bool`. Live: finds the document with
+- - add `close: @MainActor (URL) async -> Bool` with a default `unimplemented` closure (matching
+- `CutSuggestClient.nameClip`, so PR 2's `DocumentOpenerClient(open:isOpen:)` test helpers continue
+- to compile). Live: finds the document with
 - `NSDocumentController.shared.document(for:)` and awaits `document.canClose(withDelegate:
 - shouldClose:contextInfo:)` through a checked continuation. That is AppKit's normal close check: it
 - commits active edits and autosaves pending changes in place, with no Save dialog. Just before `canClose`, when
@@ -864,8 +941,9 @@ Move To… and the Option-key Save As… are greyed for it, and it never shows i
 - false and leaves the window open (showing "Couldn't save" when the save failed). It returns true
 - when no document is open for the URL. `close()` is called only after `canClose` says yes, so it
 - never throws edits away;
-- - add `showSourcetapesWindow: @MainActor () -> Void`, live `SourcetapesWindow.show()`, so
-- `ProjectModel` never calls the static helper and tests can assert it;
+- - add `showSourcetapesWindow: @MainActor () -> Void` with a default `unimplemented` closure,
+- live `SourcetapesWindow.show()`, so `ProjectModel` never calls the static helper and tests can
+- assert it;
 - - keep PR 2's `open: (URL) async -> Bool` signature and its error handling, and change it so a
 - sourcetape does not become a recent document: if
 - `NSDocumentController.shared.document(for: url)` exists, front it; otherwise get the type with
@@ -885,11 +963,15 @@ Move To… and the Option-key Save As… are greyed for it, and it never shows i
 - trailing toolbar item, shown when `model.isSourcetape`, holds the red "⚠ Couldn't save" when
 - `showsCouldNotSave` and the Mark as Done button, as in B1 / B2.
 - **Window title.** New `Documents/ManagedDocumentWindow.swift`, an `NSViewRepresentable` bridge
-- modelled on `DocumentDefaultName`. For a sourcetape it sets the `NSDocument.displayName` to
-- `windowTitle` and the window's `representedURL = nil`, so there is no proxy icon and no rename
-- popover from the title. AppKit puts `representedURL` back on every autosave, so the view also
-- observes `window.representedURL` with KVO and clears it each time it changes. It still re-applies
-- the values in `updateNSView`. `ProjectHostView` adds it as `.background` when `isSourcetape`.
+- modelled on `DocumentDefaultName`. For a sourcetape it sets `document.displayName = windowTitle`,
+- updates `window.title = windowTitle` (or calls
+- `window.windowController?.synchronizeWindowTitleWithDocumentName()` and then clears
+- `window.representedURL = nil`), so there is no proxy icon and no rename popover from the title.
+- AppKit resets `document.displayName`, `window.title`, and `window.representedURL` on every
+- save/autosave (`document.setFileURL(_:)`), so the view also observes both `window.representedURL`
+- and `window.title` via KVO and re-applies `document.displayName`, `window.title`, and
+- `window.representedURL = nil` (guarded against recursive updates). It still re-applies the
+- values in `updateNSView`. `ProjectHostView` adds it as `.background` when `isSourcetape`.
 - **Greyed File items.** `Documents/SaveMenuSurgery.swift`: add
 - `static func guardDocumentItems(in: NSMenu)`. It sets the target of the items whose actions are
 - `#selector(NSDocument.duplicate(_:))`, `#selector(NSDocument.rename(_:))`,
@@ -947,6 +1029,9 @@ Move To… and the Option-key Save As… are greyed for it, and it never shows i
 - `makeFileWrapper` rejects (for example mismatched audio size) calls `onFailure` with the snapshot's
 - generation and rethrows. It does not call `fileWrapper(snapshot:configuration:)`, because
 - `FileDocumentWriteConfiguration` cannot be built in tests.
+- `TESTS/Documents/ManagedDocumentWindowTests.swift`: with a real `NSWindow`, `NSWindowController`,
+- and `NSDocument` with a `fileURL`, confirms `window.title == windowTitle` and
+- `window.representedURL == nil` both initially and after `document.fileURL` is reassigned.
 - `TESTS/Documents/SaveMenuSurgeryTests.swift`:
 - - `guardDocumentItems` retargets exactly the four items (Duplicate, Rename, Move To and Save As),
 - leaves the others alone, and is safe to run twice;
@@ -1008,23 +1093,36 @@ sourcetape.
 - **Process Again.** `SourcetapesPageModel.processAgainTapped(id)` sets
 - `presentedAlert = .processAgain(id: id, name: name)`, a new case on the page's alert enum carrying
 - the A8 title, message and buttons, with Process Again destructive and Cancel as default.
-- - `processAgainConfirmed(id)` calls `inbox.processAgain(id)`. The alert can sit open while things
+- - `processAgainConfirmed(id)` calls `await inbox.processAgain(id)`, and if it returns `false`
+- (delete failed), shows the existing failure alert (`presentedAlert`). The alert can sit open while things
 - change, so it first re-checks that the entry still exists, `!removedFromPlayola` and
 - `!documentOpener.isOpen(projectURL)`, and does nothing otherwise.
-- - `inbox.processAgain(id)` captures `(folder, generation)` before its first `await`. It then inserts `id` into `reprocessingIDs: Set<UUID>` (removed in a `defer`), cancels `currentItemTask` if `currentItemID == id` (a build or a backfill) and awaits its teardown, so the
-- runner's cleanup cannot race the delete. The runner loop skips any id in `reprocessingIDs`, for both
-- the normal queue and backfill selection, so `processingTask` waking first never restarts a backfill on `id` before the delete. Sign-out and environment changes reset it with the other in-memory state. After that `await` it re-verifies `folder`, `generation`,
-- that the entry still exists, `!removedFromPlayola` and `!documentOpener.isOpen(projectURL)`, and
-- returns without deleting or changing anything if any of them changed (a sign-out, server switch,
-- opened window or removal during the teardown). It then deletes `projects/<id>.pie` and
-- `staging/<id>/`. If `removeItem` fails it stops and leaves the list and the statuses untouched,
-- so the row is not left claiming a project that is still there.
+- - `inbox.processAgain(id) async -> Bool` returns `true` immediately if `id` is already in
+- `reprocessingIDs` (a second overlapping request for the same sourcetape does nothing). Otherwise it
+- captures `(folder, generation)` before its first `await`, inserts `id` into `reprocessingIDs:
+- Set<UUID>` (removed in a `defer` guarded by `if self.generation == capturedGeneration` for
+- early-return paths), cancels `currentItemTask` if `currentItemID == id` (a build or
+- a backfill) and awaits its teardown, so the runner's cleanup cannot race the delete. The runner
+- loop skips any id in `reprocessingIDs`, for both the normal queue and backfill selection, so
+- `processingTask` waking first never restarts a backfill on `id` before the delete. Sign-out and
+- environment changes reset it with the other in-memory state. After that `await` it re-verifies
+- `folder`, `generation`, that the entry still exists, `!removedFromPlayola` and
+- `!documentOpener.isOpen(projectURL)`, and returns `true` without deleting or changing anything if
+- any of them changed (a sign-out, server switch, opened window or removal during the teardown). It
+- then deletes `staging/<id>/` first, then `projects/<id>.pie`, treating an already-missing item
+- (`NSFileNoSuchFileError`) as success. If deleting `projects/<id>.pie` (or `staging/<id>/`) fails,
+- it stops, leaves the entry, list, and statuses untouched (still openable), and returns `false` so
+- the page shows the failure alert.
 - - After a successful delete it sets `wasOpened = false` and `doneAt = nil`, so a done row goes
 - back to To Do, clears the id's `statuses` entry and its `skippedUntilNextCheck` entry, bumps
-- `summaryRevision`, adds the id to `forceFreshIDs`, and calls `wakeRunner()`.
+- `summaryRevision`, adds the id to `forceFreshIDs`, removes `id` from `reprocessingIDs` right before
+- calling `wakeRunner()` so `wakeRunner()`'s synchronous queue check sees `id` as eligible, and
+- calls `wakeRunner()`.
 - - `forceFreshIDs: Set<UUID>` is introduced here. The runner builds an id in it with
 - `CachePolicy.forceFresh`. A transcription-failure Retry keeps the id in the set, so the retry is
-- still from scratch. The id is removed when its build reports `.findingSuggestions` through `onProgress` or returns.
+- still from scratch. The id is removed when its build reports `.findingSuggestions` through
+- `onProgress`, when the runner's `catch` branch catches `SourcetapeBuildError.suggestions` (which
+- proves transcription already completed), or when the build returns.
 - Sign-out and environment changes reset it with the other in-memory state.
 - **Notifications.** New `Core/UserNotificationClient.swift`:
 - - `requestAuthorization: () async -> Bool`;
@@ -1045,10 +1143,15 @@ sourcetape.
 - - `appLaunched()` runs three concurrent child tasks, the account loop, PR 2's `apiKeyDidChange` loop
 - (which stays) and a loop over `openedSourcetapeIDs`, so none blocks the others;
 - - ids from `openedSourcetapeIDs` go into `pendingOpenIDs`. Each is handled once `folder != nil`:
-- when its entry and `projects/<id>.pie` exist in the current folder, it calls
-- `documentOpener.open` and calls `markOpened(id)` only when that returns true (the same rule as
-- `openTapped(id)`); otherwise it is dropped. Setting the folder also drains the pending ids, so a
-- click that launched the app is not lost.
+- when its entry and `projects/<id>.pie` exist in the current folder, it captures `folder` and
+- calls `await markOpened(id)` before `documentOpener.open`; if that returns `.failed` it does not
+- open, and if `documentOpener.open` returns `false` it calls `await revertOpened(id)` only when
+- `markOpened` returned `.marked` and `self.folder == folder` (the same rule as `openTapped(id)`);
+- otherwise it is dropped. When `folder` becomes non-nil in the account loop, it synchronously
+- snapshots and clears `pendingOpenIDs` on `@MainActor` and drains them in a spawned `Task` (instead
+- of awaiting inline in the account loop), so a click that launched the app is not lost, neither
+- loop can open the same id twice, and a slow `documentOpener.open` alert never blocks sign-out or
+- environment-switch handling.
 - - A click that arrives while `account.status` (from `@Shared(.playolaAccount)`; the session model has
 - no `status` of its own) is `.signedOut` is dropped at once, so a stale id cannot open a sourcetape
 - for the wrong account after the next sign-in. Ids are buffered only while the status is
@@ -1071,23 +1174,31 @@ sourcetape.
 - - Process Again shows the alert with the A8 copy, carrying the id and name;
 - - Cancel changes nothing;
 - - confirming deletes the project, clears `wasOpened` and `doneAt` (a done row returns to To Do), and
-- queues it.
+- queues it; when `processAgain` fails (`false`), `presentedAlert` shows the failure alert.
 - `TESTS/Views/Pages/Sourcetapes/SourcetapeInboxTests.swift`:
-- - Process Again uses `.forceFresh`, and a transcription-failure Retry keeps it until
-- `.findingSuggestions` is reported or the build returns;
+- - Process Again uses `.forceFresh`, a transcription-failure Retry keeps it in `forceFreshIDs`,
+- and a `SourcetapeBuildError.suggestions` failure removes `id` from `forceFreshIDs` even if
+- `.findingSuggestions` progress has not hopped to the main actor yet so a subsequent suggestions
+- Retry uses `.useCache`;
 - - it refuses while the window is open, when the entry is gone, and when it was removed on Playola;
 - - it cancels a build or backfill running for the same id, waits for its teardown, and clears the
 - id's status and `skippedUntilNextCheck` entry;
 - - calling `processAgain(id)` while `processingTask` is running a backfill on `id` does not restart
 - that backfill before the delete (`reprocessingIDs` makes the runner skip `id`), and `id` is
 - queued again only after the delete;
-- - when `removeItem` fails the list and statuses are unchanged;
+- - two overlapping `processAgain(id)` calls: the second returns immediately, only one
+- teardown/delete runs, and the runner does not start a rebuild until the first finishes;
+- - `staging/<id>/` already missing still completes Process Again; when deleting `projects/<id>.pie`
+- fails the entry, list, and statuses are unchanged (still openable) and `processAgain` returns `false`;
 - - a sign-out, a server switch, the window being opened, or a removal on Playola while the cancelled
 - task is tearing down makes `processAgain` delete nothing and change nothing;
 - - authorization is requested once, at the first processing start;
 - - a ready commit posts "Ready to edit" with the name;
-- - an id from `openedSourcetapeIDs` opens that project and sets `wasOpened`, but leaves `wasOpened`
-- alone when the stubbed `open` returns false;
+- - an id from `openedSourcetapeIDs` writes `wasOpened = true` before opening that project, skips
+- opening when that write fails, and reverts `wasOpened` to `false` when the stubbed `open` returns
+- `false`;
+- - an id from `openedSourcetapeIDs` for an already-opened sourcetape (`wasOpened == true`) leaves
+- `wasOpened == true` even if `listStorage.save()` would throw or the stubbed `open` returns `false`;
 - - an id delivered before the folder is set waits and then opens;
 - - an id delivered while signed out is dropped, and is not opened after a later sign-in;
 - - an id buffered during an offline launch with no remembered user (`.signedIn(nil)`,
@@ -1097,7 +1208,8 @@ sourcetape.
 - `UNNotificationDefaultActionIdentifier`, `UNNotificationDismissActionIdentifier` and a custom
 - identifier, because `UNNotificationResponse` cannot be instantiated in tests);
 - - an id whose project is not in the current folder is dropped;
-- - the account loop still reacts to a sign-out after an opened id was handled.
+- - the account loop still reacts to a sign-out or environment switch immediately both while
+- `documentOpener.open` is suspended draining `pendingOpenIDs` and after an opened id was handled.
 
 **Screenshots it must match**
 
@@ -1109,4 +1221,4 @@ sourcetape.
 - 15. Process Again From Scratch… asks first, then rebuilds the sourcetape from a fresh download.
 - 17. When a sourcetape becomes ready while the app is in the background, a "Ready to edit" notification appears, and clicking it opens that sourcetape.
 
-<!-- factory: finished plan for design 4b7013541ee7ae225b8eb8b436f0c2bc824720b56a74cdcb6ed9131e5d92a6bc, plan 963c1e8b7f9a48ff8ab4463e6ff5f7d1d5ebcdb9e7900569bf4aff0a9d2d9ca3. Any edit to this file or the design undoes it; run "factory finalize" again. -->
+<!-- factory: finished plan for design e2c4c4b1113607a659403c1a74638a5b9226f304c98b898e6db192918be2e827, plan a5e8b09ac53b83226d3790963735264bf64332012cca1c8cb83ee5ff4664d93e. Any edit to this file or the design undoes it; run "factory finalize" again. -->

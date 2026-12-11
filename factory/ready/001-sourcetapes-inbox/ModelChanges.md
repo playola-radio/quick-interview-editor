@@ -67,7 +67,7 @@ One folder per Playola server and signed-in user, so switching environment or us
 | `sourcetapes[].name` | String | no | Server `name`, overwritten on every successful check. Kept so the list shows while offline (A5) and after removal (A10). |
 | `sourcetapes[].durationMS` | Int | no | Server `durationMS`, overwritten on every check. Shown as "52:14". |
 | `sourcetapes[].createdAt` | Date | no | Server `createdAt`, overwritten on every check. Shown as "Added Dec 2"; sets list order and processing order (newest first). |
-| `sourcetapes[].wasOpened` | Bool | no | Set `true` the first time the user opens the sourcetape. Decides "Ready" vs "In progress", and whether a sourcetape removed from Playola is deleted or kept (Decision 8). |
+| `sourcetapes[].wasOpened` | Bool | no | Set `true` (and written to `sourcetapes.json` before opening the document, reverted to `false` if the open fails) the first time the user opens the sourcetape. Decides "Ready" vs "In progress", and whether a sourcetape removed from Playola is deleted or kept (Decision 8). |
 | `sourcetapes[].doneAt` | Date | yes | Set by Mark as Done, cleared by Mark as Not Done. Shown as "Done · Nov 25"; decides To Do vs Done (Decision 5). |
 | `sourcetapes[].removedFromPlayola` | Bool | no | Set `true` when a successful check no longer returns a sourcetape that `wasOpened`; set back to `false` if it comes back. A removed sourcetape that was never opened is deleted (its entry and its `.pie`), not flagged. |
 

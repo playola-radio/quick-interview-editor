@@ -60,8 +60,9 @@ The app calls it:
 
 - **On every check** (launch once signed in, sign-in, environment switch, hourly, Check Now, Try
   Again): pages with `limit=100`, `offset` 0, 100, 200… until a page returns fewer than 100 items.
-  The full result is the server's truth for "assigned to me now"; anything the app knew about that
-  is missing is "Removed from Playola".
+  If the scan spanned more than one page and any sourcetape the app knew about is missing, the app
+  runs the full scan once more within the same check and treats as removed only ids missing from
+  both scans (single-page scans of fewer than 100 items are atomic and need no second scan).
 - **Right before each download**: pages the same way until it finds that sourcetape's `id` (it is
   almost always on the first page, because new sourcetapes are newest), and uses that item's
   `downloadUrl` immediately. Not found → the sourcetape was removed; it is not downloaded.
