@@ -202,12 +202,14 @@ the Sourcetapes window owns signing in.
 - (`.marked` / `.alreadyOpened` / `.failed`) checks `list.sourcetapes[id: id]?.wasOpened` before
 - mutating: if the entry is missing it returns `.failed`, and if `wasOpened` is already `true` it
 - does not write or revert anything and returns `.alreadyOpened`. Only when transitioning
-- `wasOpened` from `false` to `true` does it write `wasOpened = true` via `listStorage.withLock` and
-- flush it to `sourcetapes.json` with `try await listStorage.save()` (the way a write failure is
-- detected, since `withLock` does not throw and `FileStorageKey` can debounce); if `save()` throws,
-- it reverts `wasOpened` to `false` in memory and returns `.failed`, otherwise `.marked`.
-- `revertOpened(_ id:) async` sets `wasOpened = false` via `listStorage.withLock` and calls
-- `try? await listStorage.save()`.
+- `wasOpened` from `false` to `true` does it capture `(capturedStorage, capturedGeneration) =
+- (listStorage, generation)`, write `wasOpened = true` via `capturedStorage.withLock` and flush it to
+- `sourcetapes.json` with `try await capturedStorage.save()` (the way a write failure is detected, since `withLock` does not
+- throw and `FileStorageKey` can debounce). If `save()` throws, it reverts `wasOpened` to `false` in
+- `capturedStorage` only when `generation == capturedGeneration` and returns `.failed`; if
+- `generation != capturedGeneration` on a successful save it returns `.failed` without opening;
+- otherwise it returns `.marked`. `revertOpened(_ id:) async` sets `wasOpened = false` via
+- `listStorage.withLock` and calls `try? await listStorage.save()`.
 - - **Other helpers.** `projectExists(_ id:) -> Bool` (`FileManager` check on `projectURL(for:)`), and
 - `isCheckNowEnabled`: the status is `.signedIn`, `!isChecking`, and not "signed in, loading
 - `/v1/users/me`" (`.signedIn(nil)` with `!userLoadFailed`), which counts as checking, so Check Now
@@ -855,6 +857,8 @@ Anthropic key and backfills suggestions once one is added, and pauses when the d
 - - `markOpened(id)` on an already-opened sourcetape (`wasOpened == true`) does not write
 - `sourcetapes.json` or revert `wasOpened` even if `listStorage.save()` would throw, returning
 - `.alreadyOpened`;
+- - if `listStorage.save()` fails after a sign-out or environment switch (`generation` changed), the
+- stale failure does not revert `wasOpened` in the new session's `listStorage`;
 - - the commit is a move into `projects/`.
 - `TESTS/Views/Pages/Sourcetapes/SourcetapesPageTests.swift` (added to):
 - - every A1, A6 and A9 status string and tone, including "1 suggestion";
@@ -1111,8 +1115,9 @@ sourcetape.
 - any of them changed (a sign-out, server switch, opened window or removal during the teardown). It
 - then deletes `staging/<id>/` first, then `projects/<id>.pie`, treating an already-missing item
 - (`NSFileNoSuchFileError`) as success. If deleting `projects/<id>.pie` (or `staging/<id>/`) fails,
-- it stops, leaves the entry, list, and statuses untouched (still openable), and returns `false` so
-- the page shows the failure alert.
+- it stops, leaves the entry, list, and statuses untouched (still openable), and when
+- `self.generation == capturedGeneration` removes `id` from `reprocessingIDs` and calls `wakeRunner()`
+- before returning `false` so any canceled backfill can resume and the page shows the failure alert.
 - - After a successful delete it sets `wasOpened = false` and `doneAt = nil`, so a done row goes
 - back to To Do, clears the id's `statuses` entry and its `skippedUntilNextCheck` entry, bumps
 - `summaryRevision`, adds the id to `forceFreshIDs`, removes `id` from `reprocessingIDs` right before
@@ -1143,10 +1148,12 @@ sourcetape.
 - - `appLaunched()` runs three concurrent child tasks, the account loop, PR 2's `apiKeyDidChange` loop
 - (which stays) and a loop over `openedSourcetapeIDs`, so none blocks the others;
 - - ids from `openedSourcetapeIDs` go into `pendingOpenIDs`. Each is handled once `folder != nil`:
-- when its entry and `projects/<id>.pie` exist in the current folder, it captures `folder` and
-- calls `await markOpened(id)` before `documentOpener.open`; if that returns `.failed` it does not
-- open, and if `documentOpener.open` returns `false` it calls `await revertOpened(id)` only when
-- `markOpened` returned `.marked` and `self.folder == folder` (the same rule as `openTapped(id)`);
+- when its entry and `projects/<id>.pie` exist in the current folder, it captures `(folder, generation)`
+- and calls `await markOpened(id)` before `documentOpener.open`; if that returns `.failed` or
+- `self.folder != folder || self.generation != capturedGeneration` (a sign-out or environment switch
+- occurred during the save) it does not open, and if `documentOpener.open` returns `false` it calls
+- `await revertOpened(id)` only when `markOpened` returned `.marked` and
+- `self.folder == folder && self.generation == capturedGeneration`;
 - otherwise it is dropped. When `folder` becomes non-nil in the account loop, it synchronously
 - snapshots and clears `pendingOpenIDs` on `@MainActor` and drains them in a spawned `Task` (instead
 - of awaiting inline in the account loop), so a click that launched the app is not lost, neither
@@ -1189,7 +1196,9 @@ sourcetape.
 - - two overlapping `processAgain(id)` calls: the second returns immediately, only one
 - teardown/delete runs, and the runner does not start a rebuild until the first finishes;
 - - `staging/<id>/` already missing still completes Process Again; when deleting `projects/<id>.pie`
-- fails the entry, list, and statuses are unchanged (still openable) and `processAgain` returns `false`;
+- fails the entry, list, and statuses are unchanged (still openable), `processAgain` returns `false`,
+- and if an active backfill on `id` was canceled, `id` is removed from `reprocessingIDs` and
+- `wakeRunner()` resumes the backfill;
 - - a sign-out, a server switch, the window being opened, or a removal on Playola while the cancelled
 - task is tearing down makes `processAgain` delete nothing and change nothing;
 - - authorization is requested once, at the first processing start;
@@ -1209,7 +1218,9 @@ sourcetape.
 - identifier, because `UNNotificationResponse` cannot be instantiated in tests);
 - - an id whose project is not in the current folder is dropped;
 - - the account loop still reacts to a sign-out or environment switch immediately both while
-- `documentOpener.open` is suspended draining `pendingOpenIDs` and after an opened id was handled.
+- `documentOpener.open` is suspended draining `pendingOpenIDs` and after an opened id was handled;
+- - a sign-out or environment switch while `markOpened(id)` is awaiting its save during notification
+- drain skips calling `documentOpener.open`.
 
 **Screenshots it must match**
 
@@ -1221,4 +1232,4 @@ sourcetape.
 - 15. Process Again From Scratch… asks first, then rebuilds the sourcetape from a fresh download.
 - 17. When a sourcetape becomes ready while the app is in the background, a "Ready to edit" notification appears, and clicking it opens that sourcetape.
 
-<!-- factory: finished plan for design e2c4c4b1113607a659403c1a74638a5b9226f304c98b898e6db192918be2e827, plan a5e8b09ac53b83226d3790963735264bf64332012cca1c8cb83ee5ff4664d93e. Any edit to this file or the design undoes it; run "factory finalize" again. -->
+<!-- factory: finished plan for design e2c4c4b1113607a659403c1a74638a5b9226f304c98b898e6db192918be2e827, plan 1baed025f65476d7bab102e76b87229785f1b62dd19bd324dad78736ba712cd3. Any edit to this file or the design undoes it; run "factory finalize" again. -->
