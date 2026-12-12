@@ -21,6 +21,11 @@ This app is built on Point-Free libraries (`swift-dependencies`, `swift-sharing`
 writing or planning any Swift code in this repo, invoke every `pfw-*` skill that
 applies to the task.** This is mandatory, not optional.
 
+**Build-machine setup:** run `./factory/setup` to install these skills via Point-Free's
+[`pfw`](https://github.com/pointfreeco/pfw) CLI (requires a Point-Free subscription and a
+one-time `pfw login`). The factory's build stops if a skill in `factory/config.json` is not
+installed; `factory/setup` is how you install them.
+
 Rough mapping:
 
 - Writing/editing an `@Observable` model (any `*Model.swift` in `Views/Pages/`) → `pfw-observable-models`
