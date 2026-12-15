@@ -115,8 +115,11 @@ enough disk space".
 ![queue tape removed](screenshots/queue--tape-removed.png)
 
 A tape that vanishes from the server list (or whose status PUT returns 409
-because it was rejected) shows "Removed from Playola · your edits are kept".
-The local `.pie` and audio stay; only the server link is dead.
+because it was rejected) shows "Removed from Playola · your edits are kept"
+only when a local `.pie` project exists — there are edits to keep. The local
+`.pie` and audio stay; only the server link is dead. A vanished tape that was
+never opened (no `.pie`, whether or not its audio downloaded) simply drops
+from the list instead of showing a removed row.
 
 ### Sourcetape project window
 
@@ -198,8 +201,10 @@ via Settings (⌘,) ▸ Playola.
     once for a fresh URL and retries once; then it's the row's failed state.
 17. **Downloads stage then commit** — temp file first, moved into place only
     when complete; partial files are never indexed.
-18. **Clip upload is slice 002** — `clipUploads` is reserved in the v4 format
-    but always empty here.
+18. **Clip upload is slice 002** — nothing about uploads ships in this slice;
+    002 adds its upload records with its own schema bump to v5, so an 001
+    build refuses a 002 file instead of silently erasing its records (see
+    `ModelChanges.md`).
 
 ## Audit
 

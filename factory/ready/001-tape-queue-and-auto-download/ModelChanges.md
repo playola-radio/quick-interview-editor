@@ -34,14 +34,16 @@ the queue and never edited afterwards.
 Review state (`status`, `submissionCounts`) is **never** stored in the `.pie`:
 the server is the single source of truth and the queue always re-fetches it.
 
-### New field: `clipUploads: [String: ClipUploadRecord]` (empty this slice)
+### Considered and dropped: a reserved `clipUploads` key in v4
 
-Keyed by `Slice.id.uuidString`. Declared in the v4 format now so slice 002
-(clip upload) does not need a second format break; this slice always writes
-`[:]` and reads it back untouched. `ClipUploadRecord` carries what 002 needs
-to reconcile against the server (`submissionId`, `uploadedVersion`,
-`uploadedAt`); its exact fields are 002's design to finalize — v4 only
-reserves the key.
+An empty `clipUploads: [String: ClipUploadRecord]` map was reserved in v4 so
+slice 002 (clip upload) could write upload records without another format
+break. Dropped: an 001 build knows none of the record's fields, so opening a
+002 project and saving would silently erase its upload records — the exact
+corruption the v4 bump exists to prevent. Slice 002 adds its upload records
+with a bump to v5 instead; 001 builds then refuse the file with the existing
+friendly unsupported-schema error (already tested in PR 1) rather than
+corrupting it.
 
 ## New sidecar: `tape-index.json` (Application Support)
 
@@ -77,8 +79,10 @@ per-file sidecar store.
 | piePath | String (absolute) | Yes | set when the tape is first opened and its `.pie` is autosaved; the file may have been moved or deleted by the user, so every read re-checks existence and falls back to "downloaded, no project yet" |
 
 Downloaded originals live under
-`Application Support/Playola Interview Editor/Playola Sourcetapes/<sourceTapeId>.<ext>`
-— owned by the app, deleted when their entry is pruned.
+`Application Support/Playola Interview Editor/Playola Sourcetapes/<environment>/<sourceTapeId>.<ext>`
+— the environment segment matches the index key, so the same tape id on two
+servers never shares a file — owned by the app, deleted when their entry is
+pruned.
 
 ## New local preference
 
@@ -96,7 +100,7 @@ Downloaded originals live under
 - **A local "done"/"seen" flag per tape** (prior art #130 stored one) —
   superseded: finished-ness is the server's `processingCompleted`, nothing
   local.
-- **`clipUploads` fields beyond the reserved key** — 002's design decides
-  them; defining them now would be speculative.
+- **A reserved `clipUploads` key** — see "Considered and dropped" above; 002
+  defines its upload records with its own v5 bump.
 - **A `lastRefreshedAt` stored value** — derivable from the in-memory fetch;
   the "Checked just now" line is model state, not persistence.

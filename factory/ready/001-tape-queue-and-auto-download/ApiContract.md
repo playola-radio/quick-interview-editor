@@ -26,8 +26,8 @@ deliberately absent here.
 
 ### POST `/v1/auth/desktop/token`
 
-Existing desktop code exchange (`PlayolaAPIClient.exchange`). Body
-`{ "code": "…" }` → `{ "token": "…" }`. Untouched.
+Existing desktop code exchange (`PlayolaAPIClient.exchangeCode`). Body
+`{ "code": "…", "codeVerifier": "…" }` → `{ "playolaToken": "…" }`. Untouched.
 
 ### GET `/v1/users/me`
 
