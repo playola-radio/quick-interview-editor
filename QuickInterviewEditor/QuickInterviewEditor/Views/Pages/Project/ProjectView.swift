@@ -10,7 +10,19 @@ struct ProjectView: View {
     content
       .frame(minWidth: 1040, minHeight: 680)
       .background(Color.black)
-      .toolbar { saveStatusToolbar }
+      .toolbar {
+        saveStatusToolbar
+        markFinishedToolbar
+      }
+      .alert(
+        model.alertTitle,
+        isPresented: Binding(
+          get: { model.isPresentingAlert }, set: { if !$0 { model.alertDismissed() } })
+      ) {
+        Button(model.alertDismissLabel) { model.alertDismissed() }
+      } message: {
+        Text(model.alertMessage)
+      }
       .dropDestination(for: URL.self) { urls, _ in model.fileDropped(urls) }
       .fileImporter(
         isPresented: $model.isImporterPresented,
@@ -30,10 +42,29 @@ struct ProjectView: View {
           if model.isSaving {
             ProgressView().controlSize(.small)
           }
-          Text(model.saveStatusLabel)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+          if model.showsSaveFailure {
+            Image(systemName: model.saveFailureSymbol)
+              .foregroundStyle(.red)
+            Text(model.saveStatusLabel)
+              .font(.caption)
+              .foregroundStyle(.red)
+          } else {
+            Text(model.saveStatusLabel)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
         }
+      }
+    }
+  }
+
+  @ToolbarContentBuilder private var markFinishedToolbar: some ToolbarContent {
+    if model.showsMarkFinished {
+      ToolbarItem(placement: .primaryAction) {
+        Button(model.markFinishedButtonTitle) {
+          Task { await model.markFinishedTapped() }
+        }
+        .disabled(model.isMarkFinishedDisabled)
       }
     }
   }
