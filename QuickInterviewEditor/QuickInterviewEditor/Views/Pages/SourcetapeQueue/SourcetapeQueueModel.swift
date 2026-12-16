@@ -32,6 +32,7 @@ final class SourcetapeQueueModel: ViewModel {
   // MARK: - Shared State
   @ObservationIgnored @Shared(.playolaAccount) var account
   @ObservationIgnored @Shared(.autoDownloadNewSourcetapes) var autoDownload
+  @ObservationIgnored @Shared(.settingsTab) var settingsTab
 
   // MARK: - Initialization
   init(session: PlayolaSessionModel) {
@@ -242,6 +243,15 @@ final class SourcetapeQueueModel: ViewModel {
     return nil
   }
 
+  /// The view opens the Settings window after `bannerButtonTapped()` picks its tab.
+  var bannerOpensSettings: Bool { banner?.kind == .autoDownloadOff }
+
+  var presentedAlert: PlayolaAlert? {
+    errorMessage.map { PlayolaAlert(title: Self.statusUpdateFailedTitle, message: $0) }
+  }
+  var isPresentingAlert: Bool { errorMessage != nil }
+  let alertDismissLabel = "OK"
+
   var activeRows: [Row] {
     activeIDs.compactMap(row(for:))
   }
@@ -281,6 +291,8 @@ final class SourcetapeQueueModel: ViewModel {
   }
 
   var isOpenButtonDisabled: Bool { selectedTapeID == nil }
+
+  func isRowSelected(_ id: SourceTape.ID) -> Bool { selectedTapeID == id }
 
   func contextMenu(for id: SourceTape.ID) -> ContextMenu {
     ContextMenu(
@@ -353,7 +365,8 @@ final class SourcetapeQueueModel: ViewModel {
     case .lowDisk:
       lowDiskFreeBytes = nil
       pumpDownloads()
-    case .autoDownloadOff, nil: break
+    case .autoDownloadOff: $settingsTab.withLock { $0 = .playola }
+    case nil: break
     }
   }
 
@@ -910,6 +923,27 @@ final class SourcetapeQueueModel: ViewModel {
       result = .failure(error)
     }
     guard isCurrent(generation) else { return .ignored }
+    let request = StatusRequest(
+      id: id, previous: previous, token: token, environment: environment,
+      generation: generation, reportsErrors: reportsErrors)
+    return await statusUpdateAnswered(request, result: result)
+  }
+
+  private struct StatusRequest {
+    let id: SourceTape.ID
+    let previous: SourceTapeStatus
+    let token: String
+    let environment: PlayolaEnvironment
+    let generation: Int
+    let reportsErrors: Bool
+  }
+
+  private func statusUpdateAnswered(
+    _ request: StatusRequest, result: Result<SourceTape, any Error>
+  ) async -> StatusUpdate {
+    let id = request.id
+    let previous = request.previous
+    let reportsErrors = request.reportsErrors
     switch result {
     case .success(let updated):
       pendingStatus[id] = nil
@@ -918,11 +952,11 @@ final class SourcetapeQueueModel: ViewModel {
       return .updated
     case .failure(PlayolaAPIError.unauthorized):
       rollBackStatus(id, previous: previous)
-      await session.handleUnauthorized(token: token, environment: environment)
+      await session.handleUnauthorized(token: request.token, environment: request.environment)
       return .failed
     case .failure(PlayolaAPIError.conflict):
       await tapeConflicted(
-        id, previous: previous, generation: generation, reportsErrors: reportsErrors)
+        id, previous: previous, generation: request.generation, reportsErrors: reportsErrors)
       return .conflicted
     case .failure:
       rollBackStatus(id, previous: previous)
@@ -942,6 +976,7 @@ final class SourcetapeQueueModel: ViewModel {
     tapes[id: updated.id] = merged
   }
 
+  private static let statusUpdateFailedTitle = "Couldn't Update Sourcetape"
   private static let statusUpdateFailedMessage =
     "Couldn't update this sourcetape on Playola. Check your connection and try again."
   static let removedOnPlayolaMessage = "This sourcetape was removed on Playola."

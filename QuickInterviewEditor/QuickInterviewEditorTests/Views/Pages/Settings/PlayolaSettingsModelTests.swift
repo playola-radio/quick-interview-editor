@@ -58,7 +58,8 @@ struct PlayolaSettingsModelTests {
       expectNoDifference(model.autoDownloadToggleTitle, "Download automatically")
       expectNoDifference(
         model.autoDownloadHelp,
-        "New sourcetapes start downloading as soon as Playola assigns them to you. Turn this off to download each one yourself with its Download button."
+        "New sourcetapes start downloading as soon as Playola assigns them to you. "
+          + "Turn this off to download each one yourself with its Download button."
       )
     }
   }

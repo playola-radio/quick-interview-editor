@@ -8,14 +8,14 @@ struct ProjectHostView: View {
   let document: ProjectDocument
   let fileURL: URL?
   @State private var model: ProjectModel
-  @State private var welcome: WelcomePageModel
   @Environment(\.undoManager) private var undoManager
   @Environment(AppLaunchModel.self) private var launch
   @Environment(SuggestionSettingsModel.self) private var suggestionSettings
   @Environment(\.appearsActive) private var appearsActive
   @Environment(\.sourcetapeQueueBridge) private var sourcetapeBridge
+  @Environment(\.openWindow) private var openWindow
 
-  init(document: ProjectDocument, fileURL: URL?, session: PlayolaSessionModel) {
+  init(document: ProjectDocument, fileURL: URL?) {
     self.document = document
     self.fileURL = fileURL
     let content = document.content
@@ -26,7 +26,6 @@ struct ProjectHostView: View {
       masteringStagingError: content?.masteringStagingError,
       launchRequest: document.launchRequest)
     _model = State(initialValue: project)
-    _welcome = State(initialValue: WelcomePageModel(session: session, project: project))
   }
 
   var body: some View {
@@ -48,6 +47,7 @@ struct ProjectHostView: View {
       .onAppear {
         document.saveStatus = model.saveStatus
         model.sourcetapeBridge = sourcetapeBridge
+        SourcetapeQueueWindowOpener.capture(openWindow)
         launch.viewAppeared()
       }
       .onChange(of: fileURL) { _, url in
@@ -72,17 +72,10 @@ struct ProjectHostView: View {
   }
 
   @ViewBuilder private var content: some View {
-    switch welcome.gate {
-    case .waitingForRestore:
-      Color.clear
-    case .welcome:
-      WelcomePageView(model: welcome, modelSetupRequired: launch.showsModelSetup)
-    case .passThrough:
-      if launch.showsModelSetup, let setup = launch.modelSetup {
-        ModelSetupView(model: setup)
-      } else {
-        ProjectView(model: model)
-      }
+    if launch.showsModelSetup, let setup = launch.modelSetup {
+      ModelSetupView(model: setup)
+    } else {
+      ProjectView(model: model)
     }
   }
 }

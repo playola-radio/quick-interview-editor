@@ -75,7 +75,8 @@ final class PlayolaSettingsModel: ViewModel {
   var autoDownloadLabel: String { "New sourcetapes:" }
   var autoDownloadToggleTitle: String { "Download automatically" }
   var autoDownloadHelp: String {
-    "New sourcetapes start downloading as soon as Playola assigns them to you. Turn this off to download each one yourself with its Download button."
+    "New sourcetapes start downloading as soon as Playola assigns them to you. "
+      + "Turn this off to download each one yourself with its Download button."
   }
   var isAutoDownloadOn: Bool { autoDownload }
 

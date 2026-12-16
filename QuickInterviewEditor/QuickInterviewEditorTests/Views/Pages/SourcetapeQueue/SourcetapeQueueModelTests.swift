@@ -2,6 +2,7 @@ import ConcurrencyExtras
 import CustomDump
 import Dependencies
 import Foundation
+import Sharing
 import Testing
 
 @testable import PlayolaInterviewEditor
@@ -1065,6 +1066,33 @@ struct SourcetapeQueueModelTests {
     }
   }
 
+  @Test func aQueueErrorIsPresentedAsAnAlert() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(URLError(.notConnectedToInternet))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      expectNoDifference(model.presentedAlert, nil)
+      expectNoDifference(model.isPresentingAlert, false)
+
+      await model.markTapped("a")
+
+      expectNoDifference(
+        model.presentedAlert,
+        PlayolaAlert(
+          title: "Couldn't Update Sourcetape",
+          message:
+            "Couldn't update this sourcetape on Playola. Check your connection and try again."))
+      expectNoDifference(model.isPresentingAlert, true)
+      expectNoDifference(model.alertDismissLabel, "OK")
+
+      model.errorDismissed()
+      expectNoDifference(model.isPresentingAlert, false)
+    }
+  }
+
   @Test func statusUpdateRejectedByPlayolaSignsOut() async {
     let harness = Harness()
     harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
@@ -1844,6 +1872,58 @@ struct SourcetapeQueueModelTests {
       let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
       expectNoDifference(outcome, .removed)
       expectNoDifference(harness.statusRequests.value, [])
+    }
+  }
+
+  // MARK: - Open Settings…
+
+  @Test func autoDownloadOffBannerOpensSettingsOnThePlayolaTab() async {
+    let harness = Harness()
+    harness.setAutoDownload(false)
+    harness.serverTapes.setValue([Harness.tape("a")])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      @Shared(.settingsTab) var settingsTab
+      expectNoDifference(model.banner?.kind, .autoDownloadOff)
+      expectNoDifference(model.bannerOpensSettings, true)
+
+      await model.bannerButtonTapped()
+
+      expectNoDifference(settingsTab, .playola)
+    }
+  }
+
+  @Test func offlineBannerDoesNotOpenSettings() async {
+    let harness = Harness()
+    harness.listError.setValue(URLError(.notConnectedToInternet))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      @Shared(.settingsTab) var settingsTab
+      expectNoDifference(model.banner?.kind, .offline)
+      expectNoDifference(model.bannerOpensSettings, false)
+
+      await model.bannerButtonTapped()
+
+      expectNoDifference(settingsTab, .general)
+    }
+  }
+
+  @Test func isRowSelectedFollowsTheSelection() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a"), Harness.tape("b")])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      model.rowTapped("b")
+
+      expectNoDifference(model.isRowSelected("a"), false)
+      expectNoDifference(model.isRowSelected("b"), true)
     }
   }
 }
