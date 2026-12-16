@@ -298,7 +298,6 @@ enum SourcetapeQueueWindowOpener {
   }
 
   /// `false` when no window has captured an action yet.
-  @discardableResult
   static func open() -> Bool {
     guard let openWindow else { return false }
     openWindow(id: windowID)

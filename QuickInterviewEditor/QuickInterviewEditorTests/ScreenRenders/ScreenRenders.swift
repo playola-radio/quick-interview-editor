@@ -63,7 +63,6 @@ struct ScreenRenders {
 
   @Test func queueLoading() async throws {
     let harness = Harness()
-    harness.serverTapes.setValue(SourcetapeFixtures.finished)
     let gate = QueueGate()
     harness.listGate.setValue(gate)
     try await withDependencies {
@@ -218,7 +217,6 @@ struct ScreenRenders {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(Color(white: 0.12))
       try render(view, named: "menus--file-window-context", size: CGSize(width: 1100, height: 560))
-      _ = window
     }
   }
 

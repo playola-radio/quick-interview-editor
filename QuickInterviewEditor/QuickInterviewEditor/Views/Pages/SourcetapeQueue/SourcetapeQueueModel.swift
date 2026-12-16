@@ -448,7 +448,11 @@ final class SourcetapeQueueModel: ViewModel {
             environment: nil, tapeState: .unavailable, isUpdating: false)
       },
       toggleFinished: { [weak self] key in
-        await self?.projectToggledFinished(key) ?? .failed
+        guard let self, self.isSignedIn, key.environment == self.account.environment else {
+          return .failed
+        }
+        guard self.tapes[id: key.sourceTapeId] != nil else { return .removed }
+        return await self.toggleFinished(key.sourceTapeId, reportsErrors: false)
       })
   }
 
@@ -463,12 +467,6 @@ final class SourcetapeQueueModel: ViewModel {
       environment: environment,
       tapeState: tape.status == .processingCompleted ? .finished : .active,
       isUpdating: pendingStatus[id] != nil)
-  }
-
-  func projectToggledFinished(_ key: TapeIndexKey) async -> SourcetapeQueueBridge.Outcome {
-    guard isSignedIn, key.environment == account.environment else { return .failed }
-    guard tapes[id: key.sourceTapeId] != nil else { return .removed }
-    return await toggleFinished(key.sourceTapeId, reportsErrors: false)
   }
 
   /// The row's inline Download or Retry button, and the context menu's Retry Download.

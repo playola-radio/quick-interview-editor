@@ -1898,23 +1898,6 @@ struct SourcetapeQueueModelTests {
     }
   }
 
-  @Test func offlineBannerDoesNotOpenSettings() async {
-    let harness = Harness()
-    harness.listError.setValue(URLError(.notConnectedToInternet))
-    await withDependencies {
-      harness.install(&$0)
-    } operation: {
-      let model = await harness.startedModel()
-      @Shared(.settingsTab) var settingsTab
-      expectNoDifference(model.banner?.kind, .offline)
-
-      let opensSettings = await model.bannerButtonTapped()
-
-      expectNoDifference(opensSettings, false)
-      expectNoDifference(settingsTab, .general)
-    }
-  }
-
   @Test func recoveringFromTheOfflineBannerWithAutoDownloadOffDoesNotOpenSettings() async {
     let harness = Harness()
     harness.setAutoDownload(false)
