@@ -21,6 +21,8 @@ struct PlayolaAccount: Equatable, Sendable {
 }
 
 struct PlayolaUser: Equatable, Sendable, Decodable {
+  /// Builds the `/v1/users/:userId/source-tapes` path.
+  var id: String
   var firstName: String
   var lastName: String?
   var email: String

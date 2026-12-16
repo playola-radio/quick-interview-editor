@@ -12,7 +12,8 @@ struct PlayolaTokenStore: Sendable {
   var save: @Sendable (String, PlayolaEnvironment) async throws -> Void
   /// Removes the token for the server (a no-op when none exists).
   var delete: @Sendable (PlayolaEnvironment) async throws -> Void
-  var deleteIfMatching: @Sendable (String, PlayolaEnvironment) async throws -> Void
+  /// Removes the server's token only if it is still `token`; returns whether it removed it.
+  var deleteIfMatching: @Sendable (String, PlayolaEnvironment) async throws -> Bool
 }
 
 extension PlayolaTokenStore: DependencyKey {
@@ -39,8 +40,9 @@ extension PlayolaTokenStore: DependencyKey {
       },
       deleteIfMatching: { token, environment in
         try await onQueue {
-          guard try PlayolaKeychain.load(environment: environment) == token else { return }
+          guard try PlayolaKeychain.load(environment: environment) == token else { return false }
           try PlayolaKeychain.delete(environment: environment)
+          return true
         }
       }
     )
@@ -63,8 +65,9 @@ extension PlayolaTokenStore {
       delete: { environment in storage.withLock { $0[environment] = nil } },
       deleteIfMatching: { token, environment in
         storage.withLock {
-          guard $0[environment] == token else { return }
+          guard $0[environment] == token else { return false }
           $0[environment] = nil
+          return true
         }
       }
     )

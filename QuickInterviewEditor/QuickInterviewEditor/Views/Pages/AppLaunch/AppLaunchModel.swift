@@ -38,6 +38,10 @@ final class AppLaunchModel: ViewModel {
     // shared cache would strand that instance's export mid-session.
     CanonicalAudioStore.reapStale()
     MasteringStagingStore.reapStale()
+    // Same for sourcetape downloads a crash left half-written; the age guard spares any
+    // download another running instance has in flight.
+    @Dependency(\.tapeDownloader) var tapeDownloader
+    tapeDownloader.sweepStaleStaging()
     // Warm the engine-fingerprint memo off the main actor so the first import
     // doesn't stall on hashing the engine (notably the frozen binary in packaged builds).
     Task.detached(priority: .utility) { _ = EngineFingerprint.current() }

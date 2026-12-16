@@ -36,6 +36,22 @@ struct PlayolaTokenStoreTests {
     expectNoDifference(production, "p")
   }
 
+  @Test func deleteIfMatchingDeletesOnlyTheMatchingTokenAndSaysSo() async throws {
+    let store = PlayolaTokenStore.inMemory([.production: "new", .staging: "s"])
+
+    let staleDeleted = try await store.deleteIfMatching("old", .production)
+    let afterStale = try await store.load(.production)
+    let matchingDeleted = try await store.deleteIfMatching("new", .production)
+    let afterMatching = try await store.load(.production)
+    let staging = try await store.load(.staging)
+
+    expectNoDifference(staleDeleted, false)
+    expectNoDifference(afterStale, "new")
+    expectNoDifference(matchingDeleted, true)
+    expectNoDifference(afterMatching, nil)
+    expectNoDifference(staging, "s")
+  }
+
   @Test func inMemoryStoreSeedsInitialTokens() async throws {
     let store = PlayolaTokenStore.inMemory([.local: "l"])
     let local = try await store.load(.local)

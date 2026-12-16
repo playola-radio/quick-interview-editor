@@ -13,7 +13,7 @@ struct PlayolaSessionModelTests {
   nonisolated static let randomBytes = Data(repeating: 7, count: 32)
   nonisolated static let state = PlayolaPKCE.base64URL(randomBytes)
   nonisolated static let user = PlayolaUser(
-    firstName: "Ada", lastName: "Lovelace", email: "ada@example.com")
+    id: "u1", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com")
   nonisolated static let successCallback = callback("code=C&state=\(state)")
   nonisolated static let exchangeErrors: [any Error] = [
     PlayolaAPIError.badStatus(400), PlayolaAPIError.unauthorized,
@@ -39,15 +39,14 @@ struct PlayolaSessionModelTests {
       Self.base(&$0)
       $0.playolaTokenStore = store
       $0.playolaBrowserAuth = .returning(Self.successCallback)
-      $0.playolaAPI = PlayolaAPIClient(
-        exchangeCode: { environment, code, codeVerifier in
-          exchanges.withValue {
-            $0.append(
-              ExchangeRequest(environment: environment, code: code, codeVerifier: codeVerifier))
-          }
-          return "T"
-        },
-        currentUser: { _, _ in Self.user })
+      $0.playolaAPI.exchangeCode = { environment, code, codeVerifier in
+        exchanges.withValue {
+          $0.append(
+            ExchangeRequest(environment: environment, code: code, codeVerifier: codeVerifier))
+        }
+        return "T"
+      }
+      $0.playolaAPI.currentUser = { _, _ in Self.user }
     } operation: {
       let model = PlayolaSessionModel()
       @Shared(.playolaAccount) var account
@@ -181,8 +180,8 @@ struct PlayolaSessionModelTests {
           return Self.successCallback
         },
         cancel: {})
-      $0.playolaAPI = PlayolaAPIClient(
-        exchangeCode: { _, _, _ in "T" }, currentUser: { _, _ in Self.user })
+      $0.playolaAPI.exchangeCode = { _, _, _ in "T" }
+      $0.playolaAPI.currentUser = { _, _ in Self.user }
     } operation: {
       let model = PlayolaSessionModel()
       await model.appLaunched()
@@ -256,16 +255,15 @@ struct PlayolaSessionModelTests {
       Self.base(&$0)
       $0.playolaTokenStore = store
       $0.playolaBrowserAuth = .returning(Self.successCallback)
-      $0.playolaAPI = PlayolaAPIClient(
-        exchangeCode: { _, _, _ in
-          exchanges.withValue {
-            $0 += 1
-            return $0 == 1 ? "A" : "B"
-          }
-        },
-        currentUser: { _, token in
-          PlayolaUser(firstName: token, lastName: "User", email: "\(token)@example.com")
-        })
+      $0.playolaAPI.exchangeCode = { _, _, _ in
+        exchanges.withValue {
+          $0 += 1
+          return $0 == 1 ? "A" : "B"
+        }
+      }
+      $0.playolaAPI.currentUser = { _, token in
+        PlayolaUser(id: token, firstName: token, lastName: "User", email: "\(token)@example.com")
+      }
     } operation: {
       let model = PlayolaSessionModel()
       @Shared(.playolaAccount) var account
@@ -285,7 +283,7 @@ struct PlayolaSessionModelTests {
         PlayolaAccount(
           environment: .production,
           status: .signedIn(
-            PlayolaUser(firstName: "B", lastName: "User", email: "B@example.com"))))
+            PlayolaUser(id: "B", firstName: "B", lastName: "User", email: "B@example.com"))))
       expectNoDifference(model.attempt, .idle)
     }
   }
@@ -442,6 +440,368 @@ struct PlayolaSessionModelTests {
     }
   }
 
+  // MARK: - Unauthorized from other requests
+
+  @Test func handleUnauthorizedDeletesTheMatchingTokenAndSignsOutAsRejected() async throws {
+    let store = PlayolaTokenStore.inMemory([.production: "T", .staging: "S"])
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = store
+      $0.playolaAPI.currentUser = { _, _ in Self.user }
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+
+      await model.handleUnauthorized(token: "T", environment: .production)
+
+      let production = try await store.load(.production)
+      let staging = try await store.load(.staging)
+      expectNoDifference(production, nil)
+      expectNoDifference(staging, "S")
+      expectNoDifference(
+        account,
+        PlayolaAccount(environment: .production, status: .signedOut(.rejectedByPlayola)))
+    }
+  }
+
+  @Test func handleUnauthorizedForAStaleTokenKeepsTheNewerSignIn() async throws {
+    let store = PlayolaTokenStore.inMemory([.production: "N"])
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = store
+      $0.playolaAPI.currentUser = { _, _ in Self.user }
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+
+      await model.handleUnauthorized(token: "T", environment: .production)
+
+      let saved = try await store.load(.production)
+      expectNoDifference(saved, "N")
+      expectNoDifference(
+        account, PlayolaAccount(environment: .production, status: .signedIn(Self.user)))
+    }
+  }
+
+  @Test func handleUnauthorizedFromAnotherServerKeepsThisSignIn() async throws {
+    let store = PlayolaTokenStore.inMemory([.production: "P", .staging: "S"])
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = store
+      $0.playolaAPI.currentUser = { _, _ in Self.user }
+    } operation: {
+      let model = PlayolaSessionModel(allowsServerSwitching: true)
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+
+      await model.handleUnauthorized(token: "S", environment: .staging)
+
+      let production = try await store.load(.production)
+      let staging = try await store.load(.staging)
+      expectNoDifference(production, "P")
+      expectNoDifference(staging, "S")
+      expectNoDifference(
+        account, PlayolaAccount(environment: .production, status: .signedIn(Self.user)))
+    }
+  }
+
+  @Test func handleUnauthorizedAfterSignOutDeletesNothing() async throws {
+    let deletes = LockIsolated(0)
+    var store = PlayolaTokenStore.inMemory()
+    store.deleteIfMatching = { _, _ in
+      deletes.withValue { $0 += 1 }
+      return true
+    }
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = store
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+
+      await model.handleUnauthorized(token: "T", environment: .production)
+
+      expectNoDifference(deletes.value, 0)
+      expectNoDifference(account, PlayolaAccount(environment: .production, status: .signedOut(nil)))
+    }
+  }
+
+  @Test func handleUnauthorizedDoesNotSignOutASignInThatReplacedItMidDelete() async throws {
+    let gate = Gate()
+    let inMemory = PlayolaTokenStore.inMemory([.production: "T"])
+    var store = inMemory
+    store.deleteIfMatching = { token, environment in
+      let deleted = try await inMemory.deleteIfMatching(token, environment)
+      await gate.pass()
+      return deleted
+    }
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = store
+      $0.playolaBrowserAuth = .returning(Self.successCallback)
+      $0.playolaAPI.exchangeCode = { _, _, _ in "N" }
+      $0.playolaAPI.currentUser = { _, _ in Self.user }
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+
+      let task = Task { await model.handleUnauthorized(token: "T", environment: .production) }
+      await gate.waitUntilStarted()
+      await model.signOutTapped()
+      await model.signInTapped()
+      gate.open()
+      await task.value
+
+      let saved = try await inMemory.load(.production)
+      expectNoDifference(saved, "N")
+      expectNoDifference(
+        account, PlayolaAccount(environment: .production, status: .signedIn(Self.user)))
+    }
+  }
+
+  // MARK: - Retrying the user load after an offline launch
+
+  @Test func retryJoinsTheInFlightRestoreInsteadOfFetchingAgain() async throws {
+    let gate = Gate()
+    let fetches = LockIsolated(0)
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        fetches.withValue { $0 += 1 }
+        await gate.pass()
+        return Self.user
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      let retry = Task { try await model.retryLoadCurrentUserIfNeeded() }
+      await Task.yield()
+      gate.open()
+      await launch.value
+      let user = try await retry.value
+
+      expectNoDifference(user, Self.user)
+      expectNoDifference(fetches.value, 1)
+      expectNoDifference(
+        account, PlayolaAccount(environment: .production, status: .signedIn(Self.user)))
+    }
+  }
+
+  @Test func retryJoiningAnOfflineRestoreReportsItsFailure() async throws {
+    let gate = Gate()
+    let fetches = LockIsolated(0)
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        fetches.withValue { $0 += 1 }
+        await gate.pass()
+        throw URLError(.notConnectedToInternet)
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      let retry = Task { try await model.retryLoadCurrentUserIfNeeded() }
+      await Task.yield()
+      gate.open()
+      await launch.value
+
+      await #expect(throws: URLError(.notConnectedToInternet)) { try await retry.value }
+      expectNoDifference(fetches.value, 1)
+    }
+  }
+
+  @Test func retryLoadsTheUserOnceTheNetworkIsBack() async throws {
+    let online = LockIsolated(false)
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        guard online.value else { throw URLError(.notConnectedToInternet) }
+        return Self.user
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+      expectNoDifference(account, PlayolaAccount(environment: .production, status: .signedIn(nil)))
+
+      online.setValue(true)
+      let user = try await model.retryLoadCurrentUserIfNeeded()
+
+      expectNoDifference(user, Self.user)
+      expectNoDifference(
+        account, PlayolaAccount(environment: .production, status: .signedIn(Self.user)))
+    }
+  }
+
+  @Test func retryWhileStillOfflineThrowsAndStaysSignedIn() async throws {
+    let store = PlayolaTokenStore.inMemory([.production: "T"])
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = store
+      $0.playolaAPI.currentUser = { _, _ in throw URLError(.notConnectedToInternet) }
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+
+      await #expect(throws: URLError(.notConnectedToInternet)) {
+        try await model.retryLoadCurrentUserIfNeeded()
+      }
+
+      let saved = try await store.load(.production)
+      expectNoDifference(saved, "T")
+      expectNoDifference(account, PlayolaAccount(environment: .production, status: .signedIn(nil)))
+    }
+  }
+
+  @Test func retryRejectedByPlayolaSignsOut() async throws {
+    let store = PlayolaTokenStore.inMemory([.production: "T"])
+    let calls = LockIsolated(0)
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = store
+      $0.playolaAPI.currentUser = { _, _ in
+        let call = calls.withValue {
+          $0 += 1
+          return $0
+        }
+        if call == 1 { throw URLError(.notConnectedToInternet) }
+        throw PlayolaAPIError.unauthorized
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+      @Shared(.playolaAccount) var account
+      await model.appLaunched()
+
+      let user = try await model.retryLoadCurrentUserIfNeeded()
+
+      let saved = try await store.load(.production)
+      expectNoDifference(user, nil)
+      expectNoDifference(saved, nil)
+      expectNoDifference(
+        account,
+        PlayolaAccount(environment: .production, status: .signedOut(.rejectedByPlayola)))
+    }
+  }
+
+  @Test func retryWithTheUserLoadedReturnsItWithoutFetching() async throws {
+    let fetches = LockIsolated(0)
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        fetches.withValue { $0 += 1 }
+        return Self.user
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+      await model.appLaunched()
+
+      let user = try await model.retryLoadCurrentUserIfNeeded()
+
+      expectNoDifference(user, Self.user)
+      expectNoDifference(fetches.value, 1)
+    }
+  }
+
+  @Test func retryWhenSignedOutReturnsNilWithoutFetching() async throws {
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory()
+    } operation: {
+      let model = PlayolaSessionModel()
+      await model.appLaunched()
+
+      let user = try await model.retryLoadCurrentUserIfNeeded()
+
+      expectNoDifference(user, nil)
+    }
+  }
+
+  @Test func retryAfterSigningOutMidLoadReturnsNilWithoutWaitingForIt() async throws {
+    let gate = Gate()
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        await gate.pass()
+        throw URLError(.timedOut)
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      await model.signOutTapped()
+
+      let user = try await model.retryLoadCurrentUserIfNeeded()
+
+      expectNoDifference(user, nil)
+      gate.open()
+      await launch.value
+    }
+  }
+
+  @Test func retryJoiningALoadThatSignOutSupersededIsCancelledNotItsNetworkError() async {
+    let gate = Gate()
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        await gate.pass()
+        throw URLError(.notConnectedToInternet)
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      let retry = Task { try await model.retryLoadCurrentUserIfNeeded() }
+      await Task.yield()
+      await model.signOutTapped()
+      gate.open()
+      await launch.value
+
+      await #expect(throws: CancellationError.self) { try await retry.value }
+    }
+  }
+
+  @Test func signOutCancelsTheStalledLoadARetryJoined() async {
+    let gate = Gate()
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        await gate.pass()
+        try Task.checkCancellation()
+        return Self.user
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      let retry = Task { try await model.retryLoadCurrentUserIfNeeded() }
+      await Task.yield()
+      await model.signOutTapped()
+
+      await #expect(throws: CancellationError.self) { try await retry.value }
+      await launch.value
+    }
+  }
+
   // MARK: - Late answers
 
   @Test func staleMeAfterSignOutIsDropped() async {
@@ -535,7 +895,7 @@ struct PlayolaSessionModelTests {
       },
       save: { _, _ in },
       delete: { _ in },
-      deleteIfMatching: { _, _ in })
+      deleteIfMatching: { _, _ in false })
     await withDependencies {
       Self.base(&$0)
       $0.playolaTokenStore = store
@@ -557,6 +917,30 @@ struct PlayolaSessionModelTests {
   }
 
   // MARK: - Server switching
+
+  @Test func serverSwitchBeforeTheLaunchRestoreStartsRestoresOnlyTheNewServer() async {
+    let requests = LockIsolated<[MeRequest]>([])
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "P", .staging: "S"])
+      $0.playolaAPI.currentUser = { environment, token in
+        requests.withValue { $0.append(MeRequest(environment: environment, token: token)) }
+        return Self.user
+      }
+    } operation: {
+      let model = PlayolaSessionModel(allowsServerSwitching: true)
+      @Shared(.playolaAccount) var account
+
+      let launch = Task { await model.appLaunched() }
+      let pick = Task { await model.environmentPicked(.staging) }
+      await launch.value
+      await pick.value
+
+      expectNoDifference(requests.value, [MeRequest(environment: .staging, token: "S")])
+      expectNoDifference(
+        account, PlayolaAccount(environment: .staging, status: .signedIn(Self.user)))
+    }
+  }
 
   @Test func serverSwitchLoadsOnlyThatServersToken() async {
     let requests = LockIsolated<[MeRequest]>([])
