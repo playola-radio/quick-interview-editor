@@ -59,6 +59,7 @@ final class SourcetapeQueueHarness: Sendable {
   let clock = TestClock()
   nonisolated(unsafe) let defaults = UserDefaults(suiteName: "sourcetape-queue-\(UUID())")!
   let foreground = AsyncStream.makeStream(of: Void.self)
+  let currentDate = LockIsolated(SourcetapeQueueHarness.now)
 
   let tokens = LockIsolated<[PlayolaEnvironment: String]>([.production: "T"])
   let currentUserError = LockIsolated<(any Error)?>(nil)
@@ -68,7 +69,6 @@ final class SourcetapeQueueHarness: Sendable {
   let listRequests = LockIsolated<[ListRequest]>([])
   let statusError = LockIsolated<(any Error)?>(nil)
   let statusGate = LockIsolated<QueueGate?>(nil)
-  let statusResponseStation = LockIsolated<SourceTapeStation?>(nil)
   let statusRequests = LockIsolated<[StatusRequest]>([])
   let downloadPlans = LockIsolated<[String: DownloadPlan]>([:])
   let downloadRequests = LockIsolated<[URL]>([])
@@ -78,6 +78,7 @@ final class SourcetapeQueueHarness: Sendable {
   let documentEvents = LockIsolated<[DocumentEvent]>([])
   let openWindows = LockIsolated<Set<TapeIndexKey>>([])
   let playolaLinks = LockIsolated<[String: PlayolaTapeLink]>([:])
+  let linkGate = LockIsolated<QueueGate?>(nil)
   let indexStore: LockIsolated<TapeIndexStoreClient?> = LockIsolated(nil)
 
   // MARK: Fixtures
@@ -121,12 +122,11 @@ final class SourcetapeQueueHarness: Sendable {
 
   /// Writes the tape's audio (and optionally a `.pie` folder) and returns its index entry.
   func localTape(
-    _ id: String, audio: String? = "old audio", pie: Bool = false, piePath: String? = nil,
-    pieModifiedAt: Date? = nil
+    _ id: String, audio: String? = "old audio", pie: Bool = false, pieModifiedAt: Date? = nil
   ) throws -> TapeIndexEntry {
     var entry = TapeIndexEntry(
       environment: .production, sourceTapeId: id, stationId: "s1", audioPath: nil,
-      downloadedAt: nil, piePath: piePath)
+      downloadedAt: nil, piePath: nil)
     if let audio {
       let url = audioURL(id)
       try FileManager.default.createDirectory(
@@ -190,7 +190,7 @@ final class SourcetapeQueueHarness: Sendable {
   func install(_ values: inout DependencyValues, entries: [TapeIndexEntry] = []) {
     values.defaultInMemoryStorage = InMemoryStorage()
     values.defaultAppStorage = defaults
-    values.date.now = Self.now
+    values.date = DateGenerator { [currentDate] in currentDate.value }
     values.calendar = Calendar(identifier: .gregorian)
     values.timeZone = TimeZone(identifier: "UTC")!
     values.locale = Locale(identifier: "en_US_POSIX")
@@ -200,8 +200,9 @@ final class SourcetapeQueueHarness: Sendable {
     values.playolaAPI = api()
     values.tapeDownloader = downloader()
     var store = TapeIndexStoreClient.inMemory(root: root, entries)
-    store.readPlayolaLink = { [playolaLinks] url in
-      playolaLinks.value[url.path]
+    store.readPlayolaLink = { [playolaLinks, linkGate] url in
+      if let gate = linkGate.value { await gate.pass() }
+      return playolaLinks.value[url.path]
     }
     let finalStore = store
     indexStore.setValue(finalStore)
@@ -243,7 +244,7 @@ final class SourcetapeQueueHarness: Sendable {
           serverTapes.value.first { $0.id == sourceTapeId } ?? Self.tape(sourceTapeId)
         tape.status = status
         tape.updatedAt = Self.now
-        tape.station = statusResponseStation.value
+        tape.station = nil
         tape.downloadUrl = nil
         return tape
       }
