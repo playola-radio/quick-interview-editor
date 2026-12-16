@@ -15,8 +15,6 @@ struct SourcetapeQueueBridge {
   struct Snapshot: Equatable, Sendable {
     /// The signed-in account's server, `nil` when signed out.
     var environment: PlayolaEnvironment?
-    /// Whether the queue has completed a first load since sign-in.
-    var hasLoaded: Bool
     var tapeState: TapeState
     /// Whether the tape's own status update is in flight.
     var isUpdating: Bool

@@ -21,24 +21,6 @@ struct ProjectSourcetapeTests {
 
   // MARK: - Auto-start
 
-  @Test func aPendingSourcetapeStartsTranscriptionOnAppear() async throws {
-    let canonical = try temporaryCanonicalAudio(bytes: 64)
-    defer { try? FileManager.default.removeItem(at: canonical) }
-    let (sink, record) = ProjectDocumentSink.recorder()
-    let model = ProjectModel(file: nil, plan: nil, audio: nil, sink: sink, launchRequest: request)
-    let transcribed = LockIsolated<[URL]>([])
-
-    await withDependencies {
-      completing(&$0, canonical: canonical, transcribed: transcribed)
-    } operation: {
-      await model.viewAppeared()
-    }
-
-    expectNoDifference(transcribed.value, [audioURL])
-    expectNoDifference(model.phase, .loaded)
-    expectNoDifference(record.commits.last?.file.playolaLink, link)
-  }
-
   @Test func aPendingSourcetapeWaitsForModelSetupThenStarts() async throws {
     let canonical = try temporaryCanonicalAudio(bytes: 64)
     defer { try? FileManager.default.removeItem(at: canonical) }
@@ -164,6 +146,57 @@ struct ProjectSourcetapeTests {
     expectNoDifference(saved.lastPathComponent, "Wildflowers Interview.pie")
     // The window reporting the same location afterwards is not a second move.
     expectNoDifference(model.documentURLChanged(saved), false)
+    expectNoDifference(model.phase, .loaded)
+  }
+
+  @Test func theWindowReportingTheManagedLocationFirstStillUnblocksSuggestions() async throws {
+    let canonical = try temporaryCanonicalAudio(bytes: 64)
+    defer { try? FileManager.default.removeItem(at: canonical) }
+    @MainActor final class Probe {
+      weak var model: ProjectModel?
+    }
+    let probe = Probe()
+    var (sink, _) = ProjectDocumentSink.recorder()
+    sink.saveToManagedURL = { url in _ = probe.model?.documentURLChanged(url) }
+    let model = ProjectModel(file: nil, plan: nil, audio: nil, sink: sink, launchRequest: request)
+    probe.model = model
+    let store = TapeIndexStoreClient.inMemory()
+
+    await withDependencies {
+      completing(&$0, canonical: canonical)
+      $0.tapeIndexStore = store
+    } operation: {
+      await model.viewAppeared()
+    }
+
+    expectNoDifference(model.phase, .loaded)
+    expectNoDifference(model.recoveryActionsBlocked, false)
+    expectNoDifference(model.editor?.cutSuggestions.recoveryBlocksSuggestions, false)
+    let entry = try await store.entry(link.key)
+    expectNoDifference(entry?.entry.piePath, model.packageURL?.path)
+  }
+
+  @Test func cancelIsHiddenWhileTheManagedSaveWrites() async throws {
+    let canonical = try temporaryCanonicalAudio(bytes: 64)
+    defer { try? FileManager.default.removeItem(at: canonical) }
+    @MainActor final class Probe {
+      weak var model: ProjectModel?
+      var showsCancelDuringSave: Bool?
+    }
+    let probe = Probe()
+    var (sink, _) = ProjectDocumentSink.recorder()
+    sink.saveToManagedURL = { _ in probe.showsCancelDuringSave = probe.model?.showsCancel }
+    let model = ProjectModel(file: nil, plan: nil, audio: nil, sink: sink, launchRequest: request)
+    probe.model = model
+
+    await withDependencies {
+      completing(&$0, canonical: canonical)
+      $0.tapeIndexStore = TapeIndexStoreClient.inMemory()
+    } operation: {
+      await model.viewAppeared()
+    }
+
+    expectNoDifference(probe.showsCancelDuringSave, false)
     expectNoDifference(model.phase, .loaded)
   }
 
@@ -437,7 +470,6 @@ struct ProjectSourcetapeTests {
       ("removed", SourcetapeQueueBridge.Snapshot.fixture(tapeState: .unavailable)),
       ("signed out", .fixture(environment: nil)),
       ("other environment", .fixture(environment: .production)),
-      ("not loaded", .fixture(hasLoaded: false, tapeState: .unavailable)),
       ("updating", .fixture(isUpdating: true)),
     ])
   func markFinishedIsDisabled(_ reason: String, _ snapshot: SourcetapeQueueBridge.Snapshot) {
@@ -529,11 +561,9 @@ struct ProjectSourcetapeTests {
 
 extension SourcetapeQueueBridge.Snapshot {
   static func fixture(
-    environment: PlayolaEnvironment? = .staging, hasLoaded: Bool = true,
+    environment: PlayolaEnvironment? = .staging,
     tapeState: SourcetapeQueueBridge.TapeState = .active, isUpdating: Bool = false
   ) -> Self {
-    Self(
-      environment: environment, hasLoaded: hasLoaded,
-      tapeState: tapeState, isUpdating: isUpdating)
+    Self(environment: environment, tapeState: tapeState, isUpdating: isUpdating)
   }
 }

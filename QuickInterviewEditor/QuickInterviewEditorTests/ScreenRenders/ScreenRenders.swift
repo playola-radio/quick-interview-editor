@@ -59,8 +59,7 @@ struct ScreenRenders {
     model.sourcetapeBridge = SourcetapeQueueBridge(
       snapshot: { _ in
         SourcetapeQueueBridge.Snapshot(
-          environment: .staging, hasLoaded: true, tapeState: .active,
-          isUpdating: false)
+          environment: .staging, tapeState: .active, isUpdating: false)
       },
       toggleFinished: { _ in .updated })
     await withDependencies {

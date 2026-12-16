@@ -181,6 +181,8 @@ final class ProjectModel: ViewModel {
   /// it. A project opened from disk has none until PR 5 re-transcribes from the bundled AIFF.
   @ObservationIgnored private(set) var sourceURL: URL?
   @ObservationIgnored private(set) var transcriptionTask: Task<Void, Never>?
+  /// The first managed save can't be cancelled, so Cancel hides while it writes the package.
+  private var isSavingToManagedLocation = false
   @ObservationIgnored private var tickTask: Task<Void, Never>?
 
   // MARK: - Display Text
@@ -223,7 +225,7 @@ final class ProjectModel: ViewModel {
       return true
     }
     // Signed out, the snapshot has no environment, so it never matches the link's.
-    guard snapshot.environment == link.environment, snapshot.hasLoaded, !snapshot.isUpdating
+    guard snapshot.environment == link.environment, !snapshot.isUpdating
     else { return true }
     return snapshot.tapeState == .unavailable
   }
@@ -253,7 +255,7 @@ final class ProjectModel: ViewModel {
   var showsError: Bool { errorMessage != nil }
   /// Only a run started in this window can be cancelled; hydrating an opened package can't.
   var showsCancel: Bool {
-    guard showsProgress, let transcriptionTask else { return false }
+    guard showsProgress, !isSavingToManagedLocation, let transcriptionTask else { return false }
     return !transcriptionTask.isCancelled
   }
   var isLoaded: Bool { phase == .loaded }
@@ -611,7 +613,9 @@ final class ProjectModel: ViewModel {
     // an already saved project keeps its file) — before the editor goes live, so no edit or
     // automatic cut-suggestion run can land mid-save or be stopped by the move to the new file.
     if let link = newFile.playolaLink, packageURL == nil {
+      isSavingToManagedLocation = true
       await saveToManagedLocation(link)
+      isSavingToManagedLocation = false
     }
     phase = .loaded
     // The document no longer references the previous session audio (spec A5: re-transcribe
@@ -655,9 +659,10 @@ final class ProjectModel: ViewModel {
       await tapeIndexStore.releaseManagedPieURL(url)
       return
     }
-    // Take the new location now rather than when the window reports it, so the editor never
+    // Take the new location now, even if the window already reported it, so the editor never
     // goes live while suggestions are still moving to the saved file.
-    if documentURLChanged(url) { await documentLocationObserved() }
+    moveToLocation(url)
+    await documentLocationObserved()
   }
 
   /// Opening or moving a saved sourcetape project re-points the tape index only when its recorded
@@ -672,12 +677,8 @@ final class ProjectModel: ViewModel {
         "Couldn't read the tape index: \(error.localizedDescription, privacy: .public)")
       return
     }
-    await recordPiePath(link, packageURL)
-  }
-
-  private func recordPiePath(_ link: PlayolaTapeLink, _ url: URL) async {
     do {
-      try await tapeIndexStore.recordPiePath(link.key, link.stationId, url)
+      try await tapeIndexStore.recordPiePath(link.key, link.stationId, packageURL)
     } catch {
       AppLog.document.error(
         "Couldn't record the project in the tape index: \(error.localizedDescription, privacy: .public)"
@@ -744,12 +745,16 @@ final class ProjectModel: ViewModel {
   @discardableResult
   func documentURLChanged(_ url: URL?) -> Bool {
     guard packageURL?.standardizedFileURL != url?.standardizedFileURL else { return false }
+    moveToLocation(url)
+    return true
+  }
+
+  private func moveToLocation(_ url: URL?) {
     recoveryGeneration += 1
     recoveryActionsBlocked = true
     editor?.cutSuggestions.recoveryBlocksSuggestions = true
     invalidateSuggestionAttempt()
     packageURL = url?.standardizedFileURL
-    return true
   }
 
   func documentLocationObserved() async {
