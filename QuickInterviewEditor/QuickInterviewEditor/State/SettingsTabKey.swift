@@ -1,7 +1,7 @@
 import Sharing
 
 /// The Settings window's tabs, so other windows can choose which one Settings opens on.
-enum SettingsTab: String, Hashable, Sendable {
+enum SettingsTab: Hashable, Sendable {
   case general, suggestions, clipBoundaries, playbackLatency, playola
 }
 

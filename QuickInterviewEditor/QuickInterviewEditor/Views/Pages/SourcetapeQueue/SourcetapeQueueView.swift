@@ -128,8 +128,7 @@ struct SourcetapeQueueView: View {
   }
 
   private func bannerButtonTapped() async {
-    await model.bannerButtonTapped()
-    if model.bannerOpensSettings { openSettings() }
+    if await model.bannerButtonTapped() { openSettings() }
   }
 
   // MARK: - List

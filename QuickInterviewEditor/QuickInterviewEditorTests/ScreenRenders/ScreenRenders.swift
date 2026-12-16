@@ -162,7 +162,7 @@ struct ScreenRenders {
     let active = populatedActive.map {
       $0.id == SourcetapeFixtures.shakeyGraves.id ? SourcetapeFixtures.robertEarlKeen : $0
     }
-    try await withQueue(harness, active: active, populatedDownloads: true) { model in
+    try await withQueue(harness, active: active) { model in
       model.finishedSectionToggled()
       model.rowTapped(SourcetapeFixtures.wildflowers.id)
       try await renderQueue(model, named: "queue--tape-removed")
@@ -253,11 +253,11 @@ struct ScreenRenders {
   /// down the list, leaving Waylon waiting; auto-download is then turned back on.
   private func withQueue(
     _ harness: Harness, active: [SourceTape], finished: [SourceTape] = SourcetapeFixtures.finished,
-    entries: [TapeIndexEntry]? = nil, populatedDownloads: Bool? = nil,
+    entries: [TapeIndexEntry]? = nil,
     _ body: (SourcetapeQueueModel) async throws -> Void
   ) async throws {
     let ids = Set(active.map(\.id))
-    let staged = populatedDownloads ?? ids.contains(SourcetapeFixtures.grueneHall.id)
+    let staged = ids.contains(SourcetapeFixtures.grueneHall.id)
     let removedID = SourcetapeFixtures.robertEarlKeen.id
     var localEntries = try entries ?? Self.localEntries(harness, ids: ids)
     if ids.contains(removedID) {

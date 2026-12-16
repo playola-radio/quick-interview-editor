@@ -26,7 +26,7 @@ struct SourcetapeCommandsModel {
   let project: ProjectModel?
 
   let refreshMenuLabel = "Refresh Sourcetapes"
-  var isRefreshDisabled: Bool { !queue.shouldShowRefreshButton || queue.isRefreshButtonDisabled }
+  var isRefreshDisabled: Bool { queue.isRefreshButtonDisabled }
 
   var markMenuLabel: String {
     project?.isSourcetapeFinished == true

@@ -243,11 +243,12 @@ final class SourcetapeQueueModel: ViewModel {
     return nil
   }
 
-  /// The view opens the Settings window after `bannerButtonTapped()` picks its tab.
-  var bannerOpensSettings: Bool { banner?.kind == .autoDownloadOff }
-
   var presentedAlert: PlayolaAlert? {
-    errorMessage.map { PlayolaAlert(title: Self.statusUpdateFailedTitle, message: $0) }
+    errorMessage.map {
+      let isOpenFailure = $0 == Self.openFailedMessage || $0 == Self.audioMissingMessage
+      return PlayolaAlert(
+        title: isOpenFailure ? Self.openFailedTitle : Self.statusUpdateFailedTitle, message: $0)
+    }
   }
   var isPresentingAlert: Bool { errorMessage != nil }
   let alertDismissLabel = "OK"
@@ -359,15 +360,21 @@ final class SourcetapeQueueModel: ViewModel {
     await refresh()
   }
 
-  func bannerButtonTapped() async {
+  /// Returns whether the view should open the Settings window, decided before any recovery
+  /// changes which banner shows.
+  @discardableResult
+  func bannerButtonTapped() async -> Bool {
     switch banner?.kind {
     case .offline: await refresh()
     case .lowDisk:
       lowDiskFreeBytes = nil
       pumpDownloads()
-    case .autoDownloadOff: $settingsTab.withLock { $0 = .playola }
+    case .autoDownloadOff:
+      $settingsTab.withLock { $0 = .playola }
+      return true
     case nil: break
     }
+    return false
   }
 
   func signInTapped() async {
@@ -461,11 +468,7 @@ final class SourcetapeQueueModel: ViewModel {
   func projectToggledFinished(_ key: TapeIndexKey) async -> SourcetapeQueueBridge.Outcome {
     guard isSignedIn, key.environment == account.environment else { return .failed }
     guard tapes[id: key.sourceTapeId] != nil else { return .removed }
-    switch await toggleFinished(key.sourceTapeId, reportsErrors: false) {
-    case .updated: return .updated
-    case .conflicted: return .removed
-    case .failed, .ignored: return .failed
-    }
+    return await toggleFinished(key.sourceTapeId, reportsErrors: false)
   }
 
   /// The row's inline Download or Retry button, and the context menu's Retry Download.
@@ -858,7 +861,7 @@ final class SourcetapeQueueModel: ViewModel {
       do {
         try await documents.openProject(pieURL)
       } catch {
-        errorMessage = "Couldn't open the project for this sourcetape."
+        errorMessage = Self.openFailedMessage
         return
       }
       await tapeOpened(id, generation: generation)
@@ -870,7 +873,7 @@ final class SourcetapeQueueModel: ViewModel {
       enqueueDownload(id, userRequested: true)
     } else {
       pendingOpen.remove(id)
-      errorMessage = "This sourcetape's audio isn't on this Mac."
+      errorMessage = Self.audioMissingMessage
     }
   }
 
@@ -879,13 +882,11 @@ final class SourcetapeQueueModel: ViewModel {
     await updateStatus(id, to: .inProgress)
   }
 
-  private enum StatusUpdate {
-    case updated, failed, conflicted, ignored
-  }
-
   @discardableResult
-  private func toggleFinished(_ id: SourceTape.ID, reportsErrors: Bool) async -> StatusUpdate {
-    guard let tape = tapes[id: id] else { return .ignored }
+  private func toggleFinished(_ id: SourceTape.ID, reportsErrors: Bool) async
+    -> SourcetapeQueueBridge.Outcome
+  {
+    guard let tape = tapes[id: id] else { return .failed }
     let status: SourceTapeStatus =
       tape.status == .processingCompleted ? .inProgress : .processingCompleted
     let result = await updateStatus(id, to: status, reportsErrors: reportsErrors)
@@ -901,15 +902,15 @@ final class SourcetapeQueueModel: ViewModel {
   @discardableResult
   private func updateStatus(
     _ id: SourceTape.ID, to status: SourceTapeStatus, reportsErrors: Bool = true
-  ) async -> StatusUpdate {
-    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return .ignored }
+  ) async -> SourcetapeQueueBridge.Outcome {
+    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return .failed }
     let environment = account.environment
     let generation = generation
     let previous = tape.status
     tapes[id: id]?.status = status
     pendingStatus[id] = status
     let token = try? await tokenStore.load(environment)
-    guard isCurrent(generation) else { return .ignored }
+    guard isCurrent(generation) else { return .failed }
     guard let token else {
       rollBackStatus(id, previous: previous)
       if reportsErrors { errorMessage = Self.statusUpdateFailedMessage }
@@ -922,7 +923,7 @@ final class SourcetapeQueueModel: ViewModel {
     } catch {
       result = .failure(error)
     }
-    guard isCurrent(generation) else { return .ignored }
+    guard isCurrent(generation) else { return .failed }
     let request = StatusRequest(
       id: id, previous: previous, token: token, environment: environment,
       generation: generation, reportsErrors: reportsErrors)
@@ -940,7 +941,7 @@ final class SourcetapeQueueModel: ViewModel {
 
   private func statusUpdateAnswered(
     _ request: StatusRequest, result: Result<SourceTape, any Error>
-  ) async -> StatusUpdate {
+  ) async -> SourcetapeQueueBridge.Outcome {
     let id = request.id
     let previous = request.previous
     let reportsErrors = request.reportsErrors
@@ -957,7 +958,7 @@ final class SourcetapeQueueModel: ViewModel {
     case .failure(PlayolaAPIError.conflict):
       await tapeConflicted(
         id, previous: previous, generation: request.generation, reportsErrors: reportsErrors)
-      return .conflicted
+      return .removed
     case .failure:
       rollBackStatus(id, previous: previous)
       if reportsErrors { errorMessage = Self.statusUpdateFailedMessage }
@@ -977,6 +978,9 @@ final class SourcetapeQueueModel: ViewModel {
   }
 
   private static let statusUpdateFailedTitle = "Couldn't Update Sourcetape"
+  private static let openFailedTitle = "Couldn't Open Sourcetape"
+  private static let openFailedMessage = "Couldn't open the project for this sourcetape."
+  private static let audioMissingMessage = "This sourcetape's audio isn't on this Mac."
   private static let statusUpdateFailedMessage =
     "Couldn't update this sourcetape on Playola. Check your connection and try again."
   static let removedOnPlayolaMessage = "This sourcetape was removed on Playola."

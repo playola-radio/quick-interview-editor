@@ -1052,33 +1052,12 @@ struct SourcetapeQueueModelTests {
       harness.install(&$0)
     } operation: {
       let model = await harness.startedModel()
+      expectNoDifference(model.isPresentingAlert, false)
 
       await model.markTapped("a")
 
       expectNoDifference(model.activeRows.map(\.id), ["a"])
       expectNoDifference(model.finishedRows, [])
-      expectNoDifference(
-        model.errorMessage,
-        "Couldn't update this sourcetape on Playola. Check your connection and try again.")
-
-      model.errorDismissed()
-      expectNoDifference(model.errorMessage, nil)
-    }
-  }
-
-  @Test func aQueueErrorIsPresentedAsAnAlert() async {
-    let harness = Harness()
-    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
-    harness.statusError.setValue(URLError(.notConnectedToInternet))
-    await withDependencies {
-      harness.install(&$0)
-    } operation: {
-      let model = await harness.startedModel()
-      expectNoDifference(model.presentedAlert, nil)
-      expectNoDifference(model.isPresentingAlert, false)
-
-      await model.markTapped("a")
-
       expectNoDifference(
         model.presentedAlert,
         PlayolaAlert(
@@ -1089,6 +1068,7 @@ struct SourcetapeQueueModelTests {
       expectNoDifference(model.alertDismissLabel, "OK")
 
       model.errorDismissed()
+      expectNoDifference(model.presentedAlert, nil)
       expectNoDifference(model.isPresentingAlert, false)
     }
   }
@@ -1339,7 +1319,11 @@ struct SourcetapeQueueModelTests {
 
       await model.openTapped("a")
 
-      expectNoDifference(model.errorMessage, "Couldn't open the project for this sourcetape.")
+      expectNoDifference(
+        model.presentedAlert,
+        PlayolaAlert(
+          title: "Couldn't Open Sourcetape",
+          message: "Couldn't open the project for this sourcetape."))
     }
   }
 
@@ -1354,7 +1338,10 @@ struct SourcetapeQueueModelTests {
 
       await model.openTapped("z")
 
-      expectNoDifference(model.errorMessage, "This sourcetape's audio isn't on this Mac.")
+      expectNoDifference(
+        model.presentedAlert,
+        PlayolaAlert(
+          title: "Couldn't Open Sourcetape", message: "This sourcetape's audio isn't on this Mac."))
       expectNoDifference(harness.documentEvents.value, [])
     }
   }
@@ -1887,10 +1874,10 @@ struct SourcetapeQueueModelTests {
       let model = await harness.startedModel()
       @Shared(.settingsTab) var settingsTab
       expectNoDifference(model.banner?.kind, .autoDownloadOff)
-      expectNoDifference(model.bannerOpensSettings, true)
 
-      await model.bannerButtonTapped()
+      let opensSettings = await model.bannerButtonTapped()
 
+      expectNoDifference(opensSettings, true)
       expectNoDifference(settingsTab, .playola)
     }
   }
@@ -1904,26 +1891,31 @@ struct SourcetapeQueueModelTests {
       let model = await harness.startedModel()
       @Shared(.settingsTab) var settingsTab
       expectNoDifference(model.banner?.kind, .offline)
-      expectNoDifference(model.bannerOpensSettings, false)
 
-      await model.bannerButtonTapped()
+      let opensSettings = await model.bannerButtonTapped()
 
+      expectNoDifference(opensSettings, false)
       expectNoDifference(settingsTab, .general)
     }
   }
 
-  @Test func isRowSelectedFollowsTheSelection() async {
+  @Test func recoveringFromTheOfflineBannerWithAutoDownloadOffDoesNotOpenSettings() async {
     let harness = Harness()
-    harness.serverTapes.setValue([Harness.tape("a"), Harness.tape("b")])
+    harness.setAutoDownload(false)
+    harness.listError.setValue(URLError(.notConnectedToInternet))
     await withDependencies {
       harness.install(&$0)
     } operation: {
       let model = await harness.startedModel()
+      @Shared(.settingsTab) var settingsTab
+      expectNoDifference(model.banner?.kind, .offline)
 
-      model.rowTapped("b")
+      harness.listError.setValue(nil)
+      let opensSettings = await model.bannerButtonTapped()
 
-      expectNoDifference(model.isRowSelected("a"), false)
-      expectNoDifference(model.isRowSelected("b"), true)
+      expectNoDifference(model.banner?.kind, .autoDownloadOff)
+      expectNoDifference(opensSettings, false)
+      expectNoDifference(settingsTab, .general)
     }
   }
 }

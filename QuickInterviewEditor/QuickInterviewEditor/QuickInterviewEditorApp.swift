@@ -70,14 +70,12 @@ struct QuickInterviewEditorApp: App {
   @State private var suggestionSettings = SuggestionSettingsModel(isSettingsTab: true)
   @State private var clipSettings = ClipBoundarySettingsModel()
   @State private var playbackLatencySettings = PlaybackLatencySettingsModel()
-  @State private var session: PlayolaSessionModel
   @State private var playolaSettings: PlayolaSettingsModel
   @State private var queue: SourcetapeQueueModel
 
   init() {
     let session = PlayolaSessionModel()
     let queue = SourcetapeQueueModel(session: session)
-    _session = State(initialValue: session)
     _playolaSettings = State(initialValue: PlayolaSettingsModel(session: session))
     _queue = State(initialValue: queue)
     // The first check runs at launch even when the app opens straight into a `.pie`.
