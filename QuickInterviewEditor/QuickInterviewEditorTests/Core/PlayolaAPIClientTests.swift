@@ -76,7 +76,20 @@ struct PlayolaAPIClientTests {
     let user = try JSONDecoder().decode(PlayolaUser.self, from: Data(json.utf8))
 
     expectNoDifference(
-      user, PlayolaUser(firstName: "Ana", lastName: nil, email: "a@p.fm"))
+      user, PlayolaUser(id: "u1", firstName: "Ana", lastName: nil, email: "a@p.fm"))
+  }
+
+  @Test func conflictStatusMapsToConflict() {
+    #expect(throws: PlayolaAPIError.conflict) {
+      try PlayolaAPIResponse.validated(Data(), response(status: 409))
+    }
+  }
+
+  @Test func userDecodesItsId() throws {
+    let json = #"{"id":"5d1c9e2f","firstName":"Brian","lastName":"Keane","email":"b@p.fm"}"#
+    let user = try PlayolaAPIResponse.decoder().decode(PlayolaUser.self, from: Data(json.utf8))
+
+    expectNoDifference(user.id, "5d1c9e2f")
   }
 
   @Test func tokenResponseDecodes() throws {
