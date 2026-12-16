@@ -57,7 +57,9 @@ final class SourcetapeQueueHarness: Sendable {
   let root = URL.temporaryDirectory.appending(
     component: "SourcetapeQueue-\(UUID().uuidString)", directoryHint: .isDirectory)
   let clock = TestClock()
-  nonisolated(unsafe) let defaults = UserDefaults(suiteName: "sourcetape-queue-\(UUID())")!
+  let suiteName = "sourcetape-queue-\(UUID())"
+  nonisolated(unsafe) let defaults: UserDefaults
+
   let foreground = AsyncStream.makeStream(of: Void.self)
   let currentDate = LockIsolated(SourcetapeQueueHarness.now)
 
@@ -79,6 +81,18 @@ final class SourcetapeQueueHarness: Sendable {
   let openWindows = LockIsolated<Set<TapeIndexKey>>([])
   let playolaLinks = LockIsolated<[String: PlayolaTapeLink]>([:])
   let linkGate = LockIsolated<QueueGate?>(nil)
+  let loadAllError = LockIsolated<(any Error)?>(nil)
+  let recordDownloadError = LockIsolated<(any Error)?>(nil)
+
+  /// Removes the audio, projects and preferences this harness wrote.
+  deinit {
+    try? FileManager.default.removeItem(at: root)
+    defaults.removePersistentDomain(forName: suiteName)
+  }
+
+  init() {
+    defaults = UserDefaults(suiteName: suiteName)!
+  }
 
   // MARK: Fixtures
 
@@ -199,6 +213,16 @@ final class SourcetapeQueueHarness: Sendable {
     values.playolaAPI = api()
     values.tapeDownloader = downloader()
     var store = TapeIndexStoreClient.inMemory(root: root, entries)
+    let loadAll = store.loadAll
+    store.loadAll = { [loadAllError] in
+      if let error = loadAllError.value { throw error }
+      return try await loadAll()
+    }
+    let recordDownload = store.recordDownload
+    store.recordDownload = { [recordDownloadError] key, stationId, audioURL, downloadedAt in
+      if let error = recordDownloadError.value { throw error }
+      try await recordDownload(key, stationId, audioURL, downloadedAt)
+    }
     store.readPlayolaLink = { [playolaLinks, linkGate] url in
       if let gate = linkGate.value { await gate.pass() }
       return playolaLinks.value[url.path]

@@ -557,6 +557,29 @@ struct SourcetapeQueueModelTests {
     }
   }
 
+  @Test func failedIndexWriteRemovesTheNewAudioButKeepsIndexedAudio() async throws {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a"), Harness.tape("b", status: .inProgress)])
+    harness.recordDownloadError.setValue(CocoaError(.fileWriteOutOfSpace))
+    let entry = try harness.localTape("b")
+    await withDependencies {
+      harness.install(&$0, entries: [entry])
+    } operation: {
+      let model = await harness.startedModel()
+      await model.redownloadTapped("b")
+      await model.backgroundWorkFinished()
+
+      expectNoDifference(harness.audioContents("a"), nil)
+      expectNoDifference(harness.audioContents("b"), "new audio")
+      expectNoDifference(
+        model.activeRows.map(\.errorText),
+        [
+          "Couldn't download — couldn't save the audio",
+          "Couldn't download — couldn't save the audio",
+        ])
+    }
+  }
+
   @Test func tapeWithoutADownloadLinkFails() async {
     let harness = Harness()
     harness.serverTapes.setValue([Harness.tape("a")])
@@ -1167,6 +1190,40 @@ struct SourcetapeQueueModelTests {
             detail: "Bri Bagwell Radio"),
         ])
       expectNoDifference(model.contextMenu(for: "a").isMarkDisabled, true)
+    }
+  }
+
+  @Test func unreadableIndexKeepsTheLastKnownTapesAndQueuesNothing() async throws {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a")])
+    let entries = [
+      try harness.localTape("a"),
+      try harness.localTape("z", audio: nil, pie: true),
+    ]
+    await withDependencies {
+      harness.install(&$0, entries: entries)
+    } operation: {
+      let model = await harness.startedModel()
+      expectNoDifference(
+        model.activeRows.map(\.statusText),
+        [Self.ready, "Removed from Playola · your edits are kept"])
+
+      harness.loadAllError.setValue(CocoaError(.fileReadCorruptFile))
+      harness.serverTapes.setValue([Harness.tape("a"), Harness.tape("c")])
+      await model.refreshTapped()
+      await model.backgroundWorkFinished()
+
+      expectNoDifference(model.activeRows.map(\.id), ["a", "c", "z"])
+      expectNoDifference(model.activeRows[0].statusText, Self.ready)
+      expectNoDifference(
+        model.activeRows[2].statusText, "Removed from Playola · your edits are kept")
+      expectNoDifference(harness.downloadRequests.value, [])
+
+      harness.loadAllError.setValue(nil)
+      await model.refreshTapped()
+      await model.backgroundWorkFinished()
+
+      expectNoDifference(harness.downloadRequests.value, [Harness.downloadURL("c")])
     }
   }
 

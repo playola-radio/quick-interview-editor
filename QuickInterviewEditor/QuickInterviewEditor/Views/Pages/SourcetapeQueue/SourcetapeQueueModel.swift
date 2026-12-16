@@ -550,15 +550,17 @@ final class SourcetapeQueueModel: ViewModel {
     }
     guard isCurrent(generation) else { return }
     let entriesBefore = indexEntries
-    let entries = (try? await tapeIndexStore.loadAll()) ?? []
+    let loaded = try? await tapeIndexStore.loadAll()
     guard isCurrent(generation) else { return }
-    var entriesByID: [SourceTape.ID: ResolvedTapeIndexEntry] = [:]
-    for entry in entries where entry.entry.environment == environment {
+    // An unreadable index keeps the last known entries rather than reading as empty, which would
+    // hide saved projects and download tapes that are already on disk.
+    var entriesByID = loaded == nil ? entriesBefore : [:]
+    for entry in loaded ?? [] where entry.entry.environment == environment {
       entriesByID[entry.entry.sourceTapeId] = entry
     }
     await apply(
       fetched: fetched, entries: entriesByID, entriesBefore: entriesBefore,
-      generation: generation)
+      indexKnown: loaded != nil, generation: generation)
   }
 
   /// The signed-in user, loading it first when launch couldn't reach Playola. `nil` (with the
@@ -584,7 +586,7 @@ final class SourcetapeQueueModel: ViewModel {
 
   private func apply(
     fetched: [SourceTape], entries: [SourceTape.ID: ResolvedTapeIndexEntry],
-    entriesBefore: [SourceTape.ID: ResolvedTapeIndexEntry], generation: Int
+    entriesBefore: [SourceTape.ID: ResolvedTapeIndexEntry], indexKnown: Bool, generation: Int
   ) async {
     var fresh = IdentifiedArray(uniqueElements: fetched)
     let missing = Set(tapes.ids).union(removedTapes.ids).union(entries.keys)
@@ -622,7 +624,7 @@ final class SourcetapeQueueModel: ViewModel {
     selectedTapeID = selected
     lastCheckedAt = now
     fetchFailed = false
-    enqueueNewTapes()
+    if indexKnown { enqueueNewTapes() }
     pumpDownloads()
   }
 
@@ -721,7 +723,12 @@ final class SourcetapeQueueModel: ViewModel {
           finishDownload(id, failure: Self.connectionLost)
           return
         }
-        try await tapeIndexStore.recordDownload(key, tape.stationId, completed, now)
+        do {
+          try await tapeIndexStore.recordDownload(key, tape.stationId, completed, now)
+        } catch {
+          await discardUncommitted(completed, key: key)
+          throw error
+        }
         await downloadCommitted(id, key: key, token: token, generation: generation)
         return
       } catch TapeDownloadError.expiredURL where !hasRetriedExpiredLink {
@@ -771,8 +778,9 @@ final class SourcetapeQueueModel: ViewModel {
     pumpDownloads()
   }
 
-  /// A download cancelled after its file was moved into place is never indexed, so the file is
-  /// removed unless the index already points at it (a re-download over the same path).
+  /// A download cancelled, or whose index write failed, after its file was moved into place is
+  /// never indexed, so the file is removed unless the index already points at it (a re-download
+  /// over the same path).
   private func discardUncommitted(_ destination: URL, key: TapeIndexKey) async {
     let indexed = (try? await tapeIndexStore.entry(key))?.resolvedAudioURL
     guard indexed?.standardizedFileURL != destination.standardizedFileURL else { return }
