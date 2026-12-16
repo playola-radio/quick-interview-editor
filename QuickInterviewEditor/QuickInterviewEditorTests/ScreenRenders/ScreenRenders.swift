@@ -177,7 +177,9 @@ struct ScreenRenders {
       let window = NSWindow()
       forwarder.activeWindow = { window }
       forwarder.isSourcetapeWindow = { _ in true }
-      func guarded(_ title: String, _ action: Selector, _ shortcut: String = "") -> MenuItem {
+      @MainActor func guarded(_ title: String, _ action: Selector, _ shortcut: String = "")
+        -> MenuItem
+      {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         return MenuItem(
           title, shortcut: shortcut, isDisabled: !forwarder.validateMenuItem(item))

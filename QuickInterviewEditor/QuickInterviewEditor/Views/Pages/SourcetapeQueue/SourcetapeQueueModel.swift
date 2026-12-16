@@ -397,12 +397,31 @@ final class SourcetapeQueueModel: ViewModel {
     selectedTapeID = id
   }
 
+  /// Up Arrow selects the visible row above the selection (the last row when none is selected).
+  func upArrowPressed() {
+    moveSelection(by: -1)
+  }
+
+  /// Down Arrow selects the visible row below the selection (the first row when none is
+  /// selected).
+  func downArrowPressed() {
+    moveSelection(by: 1)
+  }
+
   func errorDismissed() {
     errorMessage = nil
   }
 
   func importLocalAudioTapped() async {
     await documents.importLocalAudio()
+  }
+
+  /// A drop can carry anything; the first audio file opens in a new project window (which waits
+  /// for model setup before importing). Returns whether the drop was taken.
+  func filesDropped(_ urls: [URL]) -> Bool {
+    guard let url = urls.first(where: ProjectModel.isAudioFile) else { return false }
+    documents.openLocalAudio(url)
+    return true
   }
 
   func openProjectFileTapped() async {
@@ -1085,6 +1104,18 @@ final class SourcetapeQueueModel: ViewModel {
     if isActiveExpanded { ids.formUnion(activeRows.map(\.id)) }
     if isFinishedExpanded { ids.formUnion(finishedRows.map(\.id)) }
     return ids
+  }
+
+  private func moveSelection(by offset: Int) {
+    var ids: [SourceTape.ID] = []
+    if isActiveExpanded { ids += activeRows.map(\.id) }
+    if isFinishedExpanded { ids += finishedRows.map(\.id) }
+    guard !ids.isEmpty else { return }
+    guard let selectedTapeID, let index = ids.firstIndex(of: selectedTapeID) else {
+      self.selectedTapeID = offset > 0 ? ids.first : ids.last
+      return
+    }
+    self.selectedTapeID = ids[min(max(index + offset, 0), ids.count - 1)]
   }
 
   private func clearHiddenSelection() {

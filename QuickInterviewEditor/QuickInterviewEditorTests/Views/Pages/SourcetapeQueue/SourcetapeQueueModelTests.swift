@@ -1360,7 +1360,57 @@ struct SourcetapeQueueModelTests {
     }
   }
 
+  @Test func droppedAudioOpensInANewProjectWindow() async {
+    let harness = Harness()
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      let notes = URL(fileURLWithPath: "/tmp/notes.txt")
+      let audio = URL(fileURLWithPath: "/tmp/interview.wav")
+
+      expectNoDifference(model.filesDropped([notes]), false)
+      expectNoDifference(harness.documentEvents.value, [])
+
+      expectNoDifference(model.filesDropped([notes, audio]), true)
+      expectNoDifference(harness.documentEvents.value, [.openLocalAudio(audio)])
+    }
+  }
+
   // MARK: - Sections, search and selection
+
+  @Test func arrowKeysMoveTheSelectionThroughVisibleRows() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([
+      Harness.tape("a", status: .inProgress),
+      Harness.tape("b", status: .inProgress),
+      Harness.tape("c", status: .processingCompleted),
+    ])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      let active = model.activeRows.map(\.id)
+      expectNoDifference(Set(active), ["a", "b"])
+
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[0])
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[1])
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[1])
+
+      model.finishedSectionToggled()
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, "c")
+      model.upArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[1])
+
+      model.rowTapped(nil)
+      model.upArrowPressed()
+      expectNoDifference(model.selectedTapeID, "c")
+    }
+  }
 
   @Test func searchFiltersFinishedTapesAndHiddenSelectionClears() async {
     let harness = Harness()

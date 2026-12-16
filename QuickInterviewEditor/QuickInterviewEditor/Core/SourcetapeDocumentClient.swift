@@ -40,11 +40,18 @@ struct SourcetapeDocumentClient: Sendable {
   var openNewSourcetape: @MainActor @Sendable (SourcetapeLaunchRequest) -> Void
   /// Asks for a local audio file, then opens a new document window that imports it.
   var importLocalAudio: @MainActor @Sendable () async -> Void
+  /// Opens a new document window that imports the given local audio file (a drop).
+  var openLocalAudio: @MainActor @Sendable (URL) -> Void
   /// Asks for a `.pie` project file, then opens it.
   var openLocalProject: @MainActor @Sendable () async -> Void
 }
 
 extension SourcetapeDocumentClient: DependencyKey {
+  @MainActor private static func openLocalAudio(_ url: URL) {
+    SourcetapeWindowRegistry.setLaunchRequest(.localAudio(url))
+    NSDocumentController.shared.newDocument(nil)
+  }
+
   static var liveValue: SourcetapeDocumentClient {
     SourcetapeDocumentClient(
       focusOpenWindow: { SourcetapeWindowRegistry.shared.focus(key: $0) },
@@ -63,9 +70,9 @@ extension SourcetapeDocumentClient: DependencyKey {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.audio]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        SourcetapeWindowRegistry.setLaunchRequest(.localAudio(url))
-        NSDocumentController.shared.newDocument(nil)
+        openLocalAudio(url)
       },
+      openLocalAudio: openLocalAudio,
       openLocalProject: {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -99,6 +106,9 @@ extension SourcetapeDocumentClient: TestDependencyKey {
       },
       importLocalAudio: {
         reportIssue("SourcetapeDocumentClient.importLocalAudio called without a test override")
+      },
+      openLocalAudio: { _ in
+        reportIssue("SourcetapeDocumentClient.openLocalAudio called without a test override")
       },
       openLocalProject: {
         reportIssue("SourcetapeDocumentClient.openLocalProject called without a test override")

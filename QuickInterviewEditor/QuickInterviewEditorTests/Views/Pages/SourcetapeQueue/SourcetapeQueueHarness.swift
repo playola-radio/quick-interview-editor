@@ -22,6 +22,7 @@ final class SourcetapeQueueHarness: Sendable {
     case openProject(URL)
     case openNewSourcetape(SourcetapeLaunchRequest)
     case importLocalAudio
+    case openLocalAudio(URL)
     case openLocalProject
   }
 
@@ -317,6 +318,9 @@ final class SourcetapeQueueHarness: Sendable {
       },
       importLocalAudio: { [documentEvents] in
         documentEvents.withValue { $0.append(.importLocalAudio) }
+      },
+      openLocalAudio: { [documentEvents] url in
+        documentEvents.withValue { $0.append(.openLocalAudio(url)) }
       },
       openLocalProject: { [documentEvents] in
         documentEvents.withValue { $0.append(.openLocalProject) }

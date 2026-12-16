@@ -14,6 +14,7 @@ struct SourcetapeQueueView: View {
     }
     .frame(minWidth: 760, minHeight: 480)
     .background(Color.black)
+    .dropDestination(for: URL.self) { urls, _ in model.filesDropped(urls) }
     .alert(
       model.presentedAlert?.title ?? "",
       isPresented: Binding(
@@ -167,6 +168,16 @@ struct SourcetapeQueueView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
     .onTapGesture { model.rowTapped(nil) }
+    .focusable()
+    .focusEffectDisabled()
+    .onKeyPress(.upArrow) {
+      model.upArrowPressed()
+      return .handled
+    }
+    .onKeyPress(.downArrow) {
+      model.downArrowPressed()
+      return .handled
+    }
   }
 
   private func sectionHeader(

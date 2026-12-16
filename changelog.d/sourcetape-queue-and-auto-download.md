@@ -16,3 +16,5 @@
   undoes it.
 - File ▸ Refresh Sourcetapes and Window ▸ Sourcetapes (⇧⌘0) are new, and clicking
   the Dock icon brings the Sourcetapes window back.
+- Drop an audio file on the Sourcetapes window to open it in a new project, and
+  use the Up and Down arrow keys to move through the list.
