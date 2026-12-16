@@ -187,6 +187,197 @@ struct ProjectPackageTests {
     expectNoDifference(reopened.masteringManifestCorrupt, true)
   }
 
+  // MARK: - Schema v4
+
+  @Test func everyHistoricalSchemaReSavesAsV4() throws {
+    for version in 1...3 {
+      var file = Fixtures.projectFile()
+      file.schemaVersion = version
+      let root = tree(
+        projectJSON: encodedProjectFile(file), planJSON: encodedPlan(Fixtures.editPlan()),
+        audio: Data("audio".utf8))
+      let decoded = try ProjectPackage.decode(root)
+      let resaved = try ProjectPackage.rewriteMetadata(
+        in: root, file: decoded.file, plan: decoded.plan)
+      expectNoDifference(try ProjectPackage.decode(resaved).file.schemaVersion, 4)
+      let fresh = try ProjectPackage.encode(
+        file: decoded.file, plan: decoded.plan,
+        audio: FileWrapper(regularFileWithContents: Data("audio".utf8)))
+      expectNoDifference(try ProjectPackage.decode(fresh).file.schemaVersion, 4)
+    }
+  }
+
+  @Test(arguments: [nil, Fixtures.playolaTapeLink()])
+  func v4RoundTripsWithAndWithoutAPlayolaLink(_ link: PlayolaTapeLink?) throws {
+    var file = Fixtures.projectFile()
+    file.playolaLink = link
+    let root = try ProjectPackage.encode(
+      file: file, plan: Fixtures.editPlan(),
+      audio: FileWrapper(regularFileWithContents: Data("audio".utf8)))
+    let decoded = try ProjectPackage.decode(root)
+    expectNoDifference(decoded.file, file)
+    expectNoDifference(decoded.masteringManifestCorrupt, false)
+  }
+
+  // swiftlint:disable:next inclusive_language
+  @Test func cleanV4WithNoMasteringRunOrMediaIsNotCorrupt() throws {
+    let root = try ProjectPackage.encode(
+      file: Fixtures.projectFile(), plan: Fixtures.editPlan(),
+      audio: FileWrapper(regularFileWithContents: Data("audio".utf8)))
+    let decoded = try ProjectPackage.decode(root)
+    expectNoDifference(decoded.file.schemaVersion, 4)
+    expectNoDifference(decoded.file.masteringRun, nil)
+    expectNoDifference(decoded.masteringManifestCorrupt, false)
+  }
+
+  // swiftlint:disable:next inclusive_language
+  @Test func v3WithNoMasteringRunIsCorruptAndHealsOnAV4ReSaveWithNoMedia() throws {
+    var file = Fixtures.projectFile()
+    file.schemaVersion = 3
+    let root = tree(
+      projectJSON: encodedProjectFile(file), planJSON: encodedPlan(Fixtures.editPlan()),
+      audio: Data("audio".utf8))
+    let decoded = try ProjectPackage.decode(root)
+    expectNoDifference(decoded.masteringManifestCorrupt, true)
+
+    let resaved = try ProjectPackage.rewriteMetadata(
+      in: root, file: decoded.file, plan: decoded.plan,
+      preserveMasteringWhenAbsent: decoded.masteringManifestCorrupt)
+    let reopened = try ProjectPackage.decode(resaved)
+    expectNoDifference(reopened.file.schemaVersion, 4)
+    expectNoDifference(reopened.masteringManifestCorrupt, false)
+  }
+
+  // swiftlint:disable:next inclusive_language
+  @Test func v3WithNoMasteringRunButMediaIsCorruptAndPreservesTheMedia() throws {
+    let mediaName = Fixtures.uuid(81).uuidString.lowercased() + ".wav"
+    var file = Fixtures.projectFile()
+    file.schemaVersion = 3
+    let root = tree(
+      projectJSON: encodedProjectFile(file), planJSON: encodedPlan(Fixtures.editPlan()),
+      audio: Data("audio".utf8))
+    addRunMedia(named: mediaName, to: root)
+
+    let decoded = try ProjectPackage.decode(root)
+    expectNoDifference(decoded.masteringManifestCorrupt, true)
+    let resaved = try ProjectPackage.rewriteMetadata(
+      in: root, file: decoded.file, plan: decoded.plan,
+      preserveMasteringWhenAbsent: decoded.masteringManifestCorrupt)
+    expectNoDifference(
+      resaved.fileWrappers?["mastering"]?.fileWrappers?[mediaName]?.regularFileContents,
+      Data("file".utf8))
+    expectNoDifference(try ProjectPackage.decode(resaved).masteringManifestCorrupt, true)
+  }
+
+  @Test(arguments: [3, 4])
+  func corruptRunManifestFlagsCorruptEvenWithNoMedia(_ version: Int) throws {
+    var file = Fixtures.projectFile()
+    file.schemaVersion = version
+    file.masteringRun = masteringRun(
+      preparedName: Fixtures.uuid(82).uuidString.lowercased() + ".wav", byteCount: 4)
+    var object = try projectJSONObject(file)
+    object["masteringRun"] = ["parts": "not a list"]
+    let root = tree(
+      projectJSON: try JSONSerialization.data(withJSONObject: object),
+      planJSON: encodedPlan(Fixtures.editPlan()), audio: Data("audio".utf8))
+    let decoded = try ProjectPackage.decode(root)
+    expectNoDifference(decoded.file.masteringRun, nil)
+    expectNoDifference(decoded.masteringManifestCorrupt, true)
+  }
+
+  @Test(arguments: [3, 4])
+  func corruptManifestWithMediaStaysCorruptAndKeepsItsMediaAcrossRepeatedV4ReSaves(
+    _ version: Int
+  ) throws {
+    let mediaName = Fixtures.uuid(83).uuidString.lowercased() + ".wav"
+    var file = Fixtures.projectFile()
+    file.schemaVersion = version
+    file.masteringRun = masteringRun(preparedName: mediaName, byteCount: 4)
+    var object = try projectJSONObject(file)
+    object["masteringRun"] = ["parts": "not a list"]
+    var root = tree(
+      projectJSON: try JSONSerialization.data(withJSONObject: object),
+      planJSON: encodedPlan(Fixtures.editPlan()), audio: Data("audio".utf8))
+    addRunMedia(named: mediaName, to: root)
+
+    for _ in 0..<2 {
+      let decoded = try ProjectPackage.decode(root)
+      expectNoDifference(decoded.masteringManifestCorrupt, true)
+      root = try ProjectPackage.rewriteMetadata(
+        in: root, file: decoded.file, plan: decoded.plan,
+        preserveMasteringWhenAbsent: decoded.masteringManifestCorrupt)
+      let reopened = try ProjectPackage.decode(root)
+      expectNoDifference(reopened.file.schemaVersion, 4)
+      expectNoDifference(reopened.masteringManifestCorrupt, true)
+      expectNoDifference(
+        root.fileWrappers?["mastering"]?.fileWrappers?[mediaName]?.regularFileContents,
+        Data("file".utf8))
+    }
+  }
+
+  @Test func schemaFiveIsRefusedAsNewer() {
+    var file = Fixtures.projectFile()
+    file.schemaVersion = 5
+    let root = tree(
+      projectJSON: encodedProjectFile(file), planJSON: encodedPlan(Fixtures.editPlan()),
+      audio: Data("audio".utf8))
+    #expect(throws: ProjectPackageError.unsupportedSchema(5)) {
+      try ProjectPackage.decode(root)
+    }
+  }
+
+  // MARK: - Playola link
+
+  @Test(arguments: [nil, Fixtures.playolaTapeLink()])
+  func readPlayolaLinkReadsTheLinkFromASavedPackage(_ link: PlayolaTapeLink?) throws {
+    var file = Fixtures.projectFile()
+    file.playolaLink = link
+    let url = try writePackage(file)
+    defer { try? FileManager.default.removeItem(at: url) }
+    expectNoDifference(try ProjectPackage.readPlayolaLink(at: url), link)
+  }
+
+  @Test func readPlayolaLinkOnAMissingPackageThrows() {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("qie-missing-\(UUID().uuidString).pie")
+    #expect(throws: ProjectPackageError.missingProjectJSON) {
+      try ProjectPackage.readPlayolaLink(at: url)
+    }
+  }
+
+  @Test func readPlayolaLinkRefusesANewerSchema() throws {
+    var file = Fixtures.projectFile()
+    file.schemaVersion = 5
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("qie-newer-\(UUID().uuidString).pie")
+    try tree(
+      projectJSON: encodedProjectFile(file), planJSON: encodedPlan(Fixtures.editPlan()),
+      audio: Data("audio".utf8)
+    ).write(to: url, options: [], originalContentsURL: nil)
+    defer { try? FileManager.default.removeItem(at: url) }
+    #expect(throws: ProjectPackageError.unsupportedSchema(5)) {
+      try ProjectPackage.readPlayolaLink(at: url)
+    }
+  }
+
+  private func writePackage(_ file: ProjectFile) throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("qie-link-\(UUID().uuidString).pie")
+    try ProjectPackage.encode(
+      file: file, plan: Fixtures.editPlan(),
+      audio: FileWrapper(regularFileWithContents: Data("audio".utf8))
+    ).write(to: url, options: [], originalContentsURL: nil)
+    return url
+  }
+
+  private func addRunMedia(named name: String, to root: FileWrapper) {
+    let media = FileWrapper(regularFileWithContents: Data("file".utf8))
+    media.preferredFilename = name
+    let directory = FileWrapper(directoryWithFileWrappers: [name: media])
+    directory.preferredFilename = "mastering"
+    root.addFileWrapper(directory)
+  }
+
   private struct TestFailure: Error {}
 
   private static func makeStagingSource(named name: String, contents: Data) throws -> URL {

@@ -95,6 +95,37 @@ struct ProjectDocumentTests {
       bytes)
   }
 
+  @Test func corruptManifestMediaSurvivesRepeatedV4OpenAndSaveCycles() throws {
+    let name = Fixtures.uuid(95).uuidString.lowercased() + ".wav"
+    let bytes = Data("wav".utf8)
+    let audio = Data("canonical".utf8)
+    var (root, _) = try packageRootWithFinishedRunMedia(
+      name: name, bytes: bytes, audio: audio, seed: 95)
+    let projectData = try #require(root.fileWrappers?["project.json"]?.regularFileContents)
+    var json = try #require(
+      try JSONSerialization.jsonObject(with: projectData) as? [String: Any])
+    json["masteringRun"] = ["parts": "not a list"]
+    let corrupted = FileWrapper(
+      regularFileWithContents: try JSONSerialization.data(withJSONObject: json))
+    corrupted.preferredFilename = "project.json"
+    root.removeFileWrapper(try #require(root.fileWrappers?["project.json"]))
+    root.addFileWrapper(corrupted)
+    let audioURL = try tempAudioFile(audio)
+    defer { try? FileManager.default.removeItem(at: audioURL) }
+
+    for _ in 0..<2 {
+      var content = try #require(try ProjectDocument(reading: root).content)
+      expectNoDifference(content.masteringManifestCorrupt, true)
+      content.audio = .packageChild(sessionCopy: audioURL)
+      root = try ProjectDocument.makeFileWrapper(snapshot: content, existingFile: nil)
+      let reopened = try ProjectPackage.decode(root)
+      expectNoDifference(reopened.file.schemaVersion, 4)
+      expectNoDifference(reopened.masteringManifestCorrupt, true)
+      expectNoDifference(
+        root.fileWrappers?["mastering"]?.fileWrappers?[name]?.regularFileContents, bytes)
+    }
+  }
+
   @Test func freshTreeSaveRefusesWhenCorruptManifestStagingDroppedAFile() throws {
     let keptName = Fixtures.uuid(91).uuidString.lowercased() + ".wav"
     let droppedName = Fixtures.uuid(92).uuidString.lowercased() + ".wav"
@@ -559,7 +590,7 @@ struct ProjectDocumentTests {
 
     let saved = try ProjectDocument.makeFileWrapper(snapshot: snapshot.content, existingFile: root)
     let reopened = try ProjectPackage.decode(saved)
-    expectNoDifference(reopened.file.schemaVersion, 2)
+    expectNoDifference(reopened.file.schemaVersion, 4)
     #expect(reopened.audioWrapper === audio)
     expectNoDifference(reopened.file.content, snapshot.content.file.content)
   }

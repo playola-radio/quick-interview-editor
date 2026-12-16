@@ -108,6 +108,18 @@ enum Fixtures {
     ProjectFile(schemaVersion: schemaVersion, source: source, engine: engine, content: content)
   }
 
+  static func playolaTapeLink(
+    environment: PlayolaEnvironment = .staging,
+    stationId: String = "77c1f0aa-0000-4000-8000-000000000001",
+    sourceTapeId: String = "9a2b4d6e-0000-4000-8000-000000000002",
+    stationName: String = "Wildflowers Radio",
+    sourceTapeName: String = "Wildflowers Interview"
+  ) -> PlayolaTapeLink {
+    PlayolaTapeLink(
+      environment: environment, stationId: stationId, sourceTapeId: sourceTapeId,
+      stationName: stationName, sourceTapeName: sourceTapeName)
+  }
+
   static func editorDocumentState(
     slices: IdentifiedArrayOf<Slice> = [slice()],
     timelineRemovals: IdentifiedArrayOf<TimelineRemoval> = [timelineRemoval()],

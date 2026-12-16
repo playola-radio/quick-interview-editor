@@ -395,6 +395,7 @@
 		FDCA2310513AAE1E26E1387C /* CutSuggesterResolution.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDFB606BB8225A945F32ECB /* CutSuggesterResolution.swift */; };
 		FF6357F7F6B359C81D9B673D /* ProjectFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 666CEF372F6DCEFFB5275DE0 /* ProjectFile.swift */; };
 		FF9BAD634A93D3F1B2BE1688 /* AudioOutputClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C3137B6392FE300B27FC170 /* AudioOutputClientTests.swift */; };
+		FFE69609D3AFE8E2C8B82AC8 /* PlayolaTapeLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81C7C84FC87D32DD88BBFD3F /* PlayolaTapeLink.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -626,6 +627,7 @@
 		814BCCF39E9721670707047C /* PauseParagraphBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseParagraphBuilderTests.swift; sourceTree = "<group>"; };
 		814F1DFB217D40A99025A3DB /* ResignStrayFieldEditorMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResignStrayFieldEditorMonitorTests.swift; sourceTree = "<group>"; };
 		8185BFD09161AD84C67EED31 /* OutputLatencyKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutputLatencyKeys.swift; sourceTree = "<group>"; };
+		81C7C84FC87D32DD88BBFD3F /* PlayolaTapeLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayolaTapeLink.swift; sourceTree = "<group>"; };
 		82D2E19343B77FCEDD332C8E /* SecureRandomClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureRandomClient.swift; sourceTree = "<group>"; };
 		847A6C1A744C3C2A0C4898F7 /* ModelSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSetupView.swift; sourceTree = "<group>"; };
 		8546299E2E77D93C40982229 /* WaveformClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformClientTests.swift; sourceTree = "<group>"; };
@@ -1219,6 +1221,7 @@
 				C098497C57EEC28B2BD125AC /* PlaylistFrameTimeline.swift */,
 				CF22632DC3D1D985B26F7637 /* PlayolaAccount.swift */,
 				34494D7CF1278810AB47ABE1 /* PlayolaEnvironment.swift */,
+				81C7C84FC87D32DD88BBFD3F /* PlayolaTapeLink.swift */,
 				6BCCD2422426060D2EB911A6 /* ProductSpec.swift */,
 				777A1F2EF2D6C250A4CECD6E /* ProductType.swift */,
 				6809CA9CC008787B60C575C6 /* ProjectDocumentSink.swift */,
@@ -1635,7 +1638,7 @@
 			path = EditSlice;
 			sourceTree = "<group>";
 		};
-		"TEMP_92826917-43BD-4A5C-881E-E270AB447BDC" /* Fixtures */ = {
+		"TEMP_3ACAACF2-CEEC-414F-B116-E4CA7AC932DF" /* Fixtures */ = {
 			isa = PBXGroup;
 			children = (
 			);
@@ -1908,6 +1911,7 @@
 				9AC63FD0B8FF999083922555 /* PlayolaSessionModel.swift in Sources */,
 				E8029D07A1EE931C16BF4724 /* PlayolaSettingsModel.swift in Sources */,
 				83F75B5BE0DAEA38DC08BF14 /* PlayolaSettingsView.swift in Sources */,
+				FFE69609D3AFE8E2C8B82AC8 /* PlayolaTapeLink.swift in Sources */,
 				9051C953F21BC0D20B4D897C /* PlayolaTokenStore.swift in Sources */,
 				0C3C1E444524CA4B6ABD5C8C /* ProductSpec.swift in Sources */,
 				A655D06A3A1DA8ED25CD02DD /* ProductType.swift in Sources */,

@@ -66,7 +66,7 @@ struct DecodedPackage {
   var audioWrapper: FileWrapper
   var recoveryArchive: Data?
   // swiftlint:disable inclusive_language
-  /// True when schema 3 recorded a mastering run but its JSON failed to decode — distinct
+  /// True when the project recorded a mastering run but its JSON failed to decode — distinct
   /// from a project that never had a run. Any `mastering/` media on disk may still be
   /// intact; a save must leave it alone rather than reconciling against a `nil` run and
   /// deleting it (spec: never silently drop the manifest while orphaning media).
@@ -105,9 +105,47 @@ enum ProjectPackage {
   }
 
   /// Just enough of `project.json` to gate on the schema version before decoding the
-  /// full, version-specific payload.
+  /// full, version-specific payload, plus whether a mastering manifest was written at all —
+  /// `ProjectFile`'s decoder turns an undecodable manifest into `nil`, so only the raw key
+  /// tells a corrupt manifest apart from a project that never had one.
   private struct SchemaProbe: Decodable {
     let schemaVersion: Int
+    let hasRunManifest: Bool
+
+    private enum CodingKeys: String, CodingKey {
+      // swiftlint:disable:next inclusive_language
+      case schemaVersion, masteringRun
+    }
+
+    init(from decoder: any Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+      hasRunManifest =
+        try container.contains(.masteringRun) && !container.decodeNil(forKey: .masteringRun)
+    }
+  }
+
+  /// The lightest read of a `project.json`: the schema gate and the Playola link only.
+  private struct PlayolaLinkProbe: Decodable {
+    let playolaLink: PlayolaTapeLink?
+  }
+
+  /// Reads the Playola sourcetape link from the `.pie` package at `url` without loading its
+  /// audio or plan. `nil` when the project was imported locally. Throws when the package has no
+  /// readable `project.json` or was saved in a format this build can't read.
+  static func readPlayolaLink(at url: URL) throws -> PlayolaTapeLink? {
+    let projectURL = url.appending(component: "project.json", directoryHint: .notDirectory)
+    let data: Data
+    do {
+      data = try Data(contentsOf: projectURL)
+    } catch {
+      throw ProjectPackageError.missingProjectJSON
+    }
+    let probe = try decodeJSON(SchemaProbe.self, from: data, file: "project.json")
+    guard (1...ProjectFile.maximumReadableSchemaVersion).contains(probe.schemaVersion) else {
+      throw ProjectPackageError.unsupportedSchema(probe.schemaVersion)
+    }
+    return try decodeJSON(PlayolaLinkProbe.self, from: data, file: "project.json").playolaLink
   }
 
   static func decode(_ root: FileWrapper) throws -> DecodedPackage {
@@ -131,9 +169,8 @@ enum ProjectPackage {
       let children = root.fileWrappers?["mastering"]?.fileWrappers ?? [:]
       file.masteringRun = run.healed(available: children.compactMapValues(masteringSize))
     } else {
-      // Schema 3 always writes a run (`writtenSchemaVersion`), so a nil run here means the
-      // manifest JSON failed to decode, not that the project never had one.
-      manifestCorrupt = true
+      manifestCorrupt = isRunManifestCorrupt(
+        schemaVersion: probe.schemaVersion, hasManifest: probe.hasRunManifest, in: root)
     }
 
     guard let planData = root.fileWrappers?["plan.json"]?.regularFileContents else {
@@ -154,6 +191,22 @@ enum ProjectPackage {
       file: file, plan: plan, audioWrapper: audioWrapper,
       recoveryArchive: root.fileWrappers?["suggestion-recovery.json"]?.regularFileContents,
       masteringManifestCorrupt: manifestCorrupt)
+  }
+
+  /// Whether a project whose mastering run decoded as `nil` actually lost a manifest, so a save
+  /// must leave its `mastering/` media alone. True when the manifest was written but failed to
+  /// decode; when schema 3 has no run (v3 only ever saved with one); or when a v4+ project with
+  /// no run still carries `mastering/` media — what a save after a corrupt-manifest open leaves
+  /// behind, since it preserves the media but can't re-write the manifest. A v4 project with no
+  /// run and no media is clean: with nothing to preserve, the flag has nothing left to protect.
+  private static func isRunManifestCorrupt(
+    schemaVersion: Int, hasManifest: Bool, in root: FileWrapper
+  ) -> Bool {
+    if hasManifest || schemaVersion == 3 { return true }
+    guard let directory = root.fileWrappers?["mastering"], directory.isDirectory else {
+      return false
+    }
+    return (directory.fileWrappers ?? [:]).values.contains { $0.isRegularFile }
   }
 
   private static func decodeJSON<T: Decodable>(
@@ -220,18 +273,15 @@ enum ProjectPackage {
     }
     let root = FileWrapper(directoryWithFileWrappers: children)
     var file = file
-    let hadCorruptManifest = preserveMasteringWhenAbsent && file.masteringRun == nil
     file.masteringRun = try reconcileMastering(
       in: root, run: file.masteringRun,
       staged: masteringStaged, strictMissing: strictMissing,
       preserveExistingWhenAbsent: preserveMasteringWhenAbsent,
       corruptExpectedNames: corruptExpectedNames, stagingFailures: stagingFailures)
-    // A preserved-but-still-undecodable run keeps schema 3, matching `rewriteMetadata`, so a
-    // later open still knows to treat the carried-over `mastering/` directory as belonging to a
-    // corrupt manifest rather than as orphaned schema-2 leftovers to discard.
-    file.schemaVersion =
-      hadCorruptManifest
-      ? ProjectFile.maximumReadableSchemaVersion : ProjectFile.writtenSchemaVersion(for: file)
+    // Every save writes the current schema. A corrupt-manifest save carries its `mastering/`
+    // media over with no run, and `decode` re-derives the corrupt flag from exactly that
+    // (a v4 project with no run but `mastering/` media), so the media stays protected.
+    file.schemaVersion = ProjectFile.currentSchemaVersion
     let metadata = try metadataWrapper(file)
     metadata.preferredFilename = "project.json"
     root.addFileWrapper(metadata)
@@ -266,17 +316,14 @@ enum ProjectPackage {
     -> FileWrapper
   {
     var file = file
-    let hadCorruptManifest = preserveMasteringWhenAbsent && file.masteringRun == nil
     file.masteringRun = try reconcileMastering(
       in: root, run: file.masteringRun,
       staged: masteringStaged, strictMissing: strictMissing,
       preserveExistingWhenAbsent: preserveMasteringWhenAbsent, stagingFailures: stagingFailures)
-    // A preserved-but-still-undecodable run keeps schema 3, so a later open still knows to
-    // treat the untouched `mastering/` directory as belonging to a corrupt manifest rather
-    // than as orphaned schema-2 leftovers to discard.
-    file.schemaVersion =
-      hadCorruptManifest
-      ? ProjectFile.maximumReadableSchemaVersion : ProjectFile.writtenSchemaVersion(for: file)
+    // Every save writes the current schema. A corrupt-manifest save carries its `mastering/`
+    // media over with no run, and `decode` re-derives the corrupt flag from exactly that
+    // (a v4 project with no run but `mastering/` media), so the media stays protected.
+    file.schemaVersion = ProjectFile.currentSchemaVersion
     let project = try metadataWrapper(file)
     let planWrapper = try metadataWrapper(plan)
     for name in ["project.json", "plan.json", "suggestion-recovery.json"] {
