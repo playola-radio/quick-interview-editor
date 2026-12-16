@@ -730,6 +730,54 @@ struct PlayolaSessionModelTests {
     }
   }
 
+  @Test func retryAfterSigningOutMidLoadReturnsNilWithoutWaitingForIt() async throws {
+    let gate = Gate()
+    try await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        await gate.pass()
+        throw URLError(.timedOut)
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      await model.signOutTapped()
+
+      let user = try await model.retryLoadCurrentUserIfNeeded()
+
+      expectNoDifference(user, nil)
+      gate.open()
+      await launch.value
+    }
+  }
+
+  @Test func retryJoiningALoadThatSignOutSupersededIsCancelledNotItsNetworkError() async {
+    let gate = Gate()
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        await gate.pass()
+        throw URLError(.notConnectedToInternet)
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      let retry = Task { try await model.retryLoadCurrentUserIfNeeded() }
+      await Task.yield()
+      await model.signOutTapped()
+      gate.open()
+      await launch.value
+
+      await #expect(throws: CancellationError.self) { try await retry.value }
+    }
+  }
+
   // MARK: - Late answers
 
   @Test func staleMeAfterSignOutIsDropped() async {

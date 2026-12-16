@@ -31,12 +31,12 @@ extension PlayolaAPIClient {
   static let sourceTapesPageSize = 25
 
   /// Every one of the user's sourcetapes: requests the next offset until a page comes back
-  /// shorter than `pageSize`. A tape seen on an earlier page (offset drift while paging) is
+  /// shorter than `sourceTapesPageSize`. A tape seen on an earlier page (offset drift while paging) is
   /// kept once, in first-seen order.
   func allUserSourceTapes(
-    environment: PlayolaEnvironment, token: String, userId: String,
-    pageSize: Int = sourceTapesPageSize
+    environment: PlayolaEnvironment, token: String, userId: String
   ) async throws -> [SourceTape] {
+    let pageSize = Self.sourceTapesPageSize
     var tapes: [SourceTape] = []
     var seen: Set<SourceTape.ID> = []
     var offset = 0

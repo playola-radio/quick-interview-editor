@@ -108,8 +108,9 @@ struct LiveTapeDownloader: Sendable {
     return capacity
   }
 
-  /// Removes `.part` files in the staging folder that haven't been written to for `maxAge`.
-  func sweepStaleStaging(maxAge: TimeInterval = staleStagingAge, now: Date = Date()) {
+  /// Removes `.part` files in the staging folder that haven't been written to for
+  /// `staleStagingAge`.
+  func sweepStaleStaging(now: Date = Date()) {
     let fileManager = FileManager.default
     guard fileManager.fileExists(atPath: stagingDirectory.path) else { return }
     let files: [URL]
@@ -124,7 +125,7 @@ struct LiveTapeDownloader: Sendable {
     for file in files where file.pathExtension == Self.stagingExtension {
       let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey])
         .contentModificationDate
-      guard let modified, now.timeIntervalSince(modified) >= maxAge else { continue }
+      guard let modified, now.timeIntervalSince(modified) >= Self.staleStagingAge else { continue }
       Self.removeIfPresent(file)
     }
   }
@@ -152,20 +153,16 @@ struct LiveTapeDownloader: Sendable {
 /// Coalesces byte-level progress to at most one event per whole percent or per 100 ms, so a fast
 /// download doesn't flood the UI with thousands of updates.
 struct TapeDownloadProgressThrottle: Sendable {
-  let minimumInterval: Duration
+  private static let minimumInterval: Duration = .milliseconds(100)
   private var lastPercent: Int?
   private var lastEmitted: ContinuousClock.Instant?
-
-  init(minimumInterval: Duration = .milliseconds(100)) {
-    self.minimumInterval = minimumInterval
-  }
 
   mutating func shouldEmit(_ progress: TapeDownloadProgress, at now: ContinuousClock.Instant)
     -> Bool
   {
     let percent = progress.fractionCompleted.map { Int($0 * 100) }
     let percentChanged = percent != nil && percent != lastPercent
-    let intervalPassed = lastEmitted.map { now - $0 >= minimumInterval } ?? true
+    let intervalPassed = lastEmitted.map { now - $0 >= Self.minimumInterval } ?? true
     guard percentChanged || intervalPassed else { return false }
     lastPercent = percent
     lastEmitted = now
@@ -186,6 +183,7 @@ private final class TapeDataTransfer: NSObject, URLSessionDataDelegate, @uncheck
   private var lastReported: TapeDownloadProgress?
   /// Why the transfer was stopped from this side (bad status, a failed write).
   private var failure: (any Error)?
+  private var isCancelled = false
 
   private init(handle: FileHandle, onProgress: @escaping @Sendable (TapeDownloadProgress) -> Void) {
     self.handle = handle
@@ -196,22 +194,29 @@ private final class TapeDataTransfer: NSObject, URLSessionDataDelegate, @uncheck
     url: URL, configuration: URLSessionConfiguration, handle: FileHandle,
     onProgress: @escaping @Sendable (TapeDownloadProgress) -> Void
   ) async throws -> TapeDownloadProgress {
-    try Task.checkCancellation()
     let transfer = TapeDataTransfer(handle: handle, onProgress: onProgress)
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
     let session = URLSession(configuration: configuration, delegate: transfer, delegateQueue: queue)
     defer { session.finishTasksAndInvalidate() }
     let task = session.dataTask(with: url)
+    // Starting and cancelling both go through the serial delegate queue, so a cancel that lands
+    // before the start is seen by it, rather than finishing a task nobody is waiting on yet.
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         queue.addOperation {
+          guard !transfer.isCancelled else {
+            return continuation.resume(throwing: CancellationError())
+          }
           transfer.continuation = continuation
           task.resume()
         }
       }
     } onCancel: {
-      task.cancel()
+      queue.addOperation {
+        transfer.isCancelled = true
+        task.cancel()
+      }
     }
   }
 

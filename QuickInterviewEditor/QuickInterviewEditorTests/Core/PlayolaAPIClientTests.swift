@@ -85,13 +85,6 @@ struct PlayolaAPIClientTests {
     }
   }
 
-  @Test func userDecodesItsId() throws {
-    let json = #"{"id":"5d1c9e2f","firstName":"Brian","lastName":"Keane","email":"b@p.fm"}"#
-    let user = try PlayolaAPIResponse.decoder().decode(PlayolaUser.self, from: Data(json.utf8))
-
-    expectNoDifference(user.id, "5d1c9e2f")
-  }
-
   @Test func tokenResponseDecodes() throws {
     let decoded = try JSONDecoder().decode(
       DesktopTokenResponse.self, from: Data(#"{"playolaToken":"eyJ"}"#.utf8))

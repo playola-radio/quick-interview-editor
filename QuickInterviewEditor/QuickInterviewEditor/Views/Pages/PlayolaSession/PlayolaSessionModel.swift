@@ -63,7 +63,7 @@ final class PlayolaSessionModel: ViewModel {
   ///   Playola rejected the token — or before the launch restore has started.
   /// - Throws: Why the user couldn't be loaded, e.g. a `URLError` while offline.
   func retryLoadCurrentUserIfNeeded() async throws -> PlayolaUser? {
-    if let userLoad { return try await userLoad.value.get() }
+    if let userLoad, !account.isSignedOut { return try await userLoad.value.get() }
     guard case .signedIn(let loaded) = account.status else { return nil }
     if let loaded { return loaded }
     let environment = account.environment
@@ -237,6 +237,7 @@ final class PlayolaSessionModel: ViewModel {
       setStatus(.signedOut(.rejectedByPlayola))
       return .success(nil)
     } catch {
+      guard isCurrent(environment, generation) else { return .failure(CancellationError()) }
       AppLog.playola.error(
         "Couldn't load the Playola user: \(Self.typeName(of: error), privacy: .public)")
       return .failure(error)

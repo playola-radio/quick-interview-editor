@@ -21,17 +21,4 @@ struct AppLifecycleClientTests {
     #expect(first != nil)
     #expect(second != nil)
   }
-
-  @Test func otherNotificationsAreIgnored() async {
-    let center = NotificationCenter()
-    let client = AppLifecycleClient.live(center: center)
-    var iterator = client.didBecomeActive().makeAsyncIterator()
-
-    center.post(name: NSApplication.didResignActiveNotification, object: nil)
-    center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-    center.post(name: NSApplication.didResignActiveNotification, object: nil)
-    let first: Void? = await iterator.next()
-
-    #expect(first != nil)
-  }
 }

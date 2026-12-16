@@ -148,6 +148,31 @@ struct LiveTapeDownloaderTests {
     expectNoDifference(try stagingFiles(), [])
   }
 
+  /// Regression: a cancel that lands as the transfer starts (here, before it) used to reach
+  /// the data task before its start did, dropping the completion and hanging the download.
+  @Test func cancellationAsTheTransferStartsStillFinishes() async throws {
+    StubURLProtocol.register(route) { _ in
+      .init(status: 200, headers: ["Content-Length": "4096"], chunks: [], hangs: true)
+    }
+    let downloader = downloader
+    let source = source
+    let destination = destination
+
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<500 {
+        group.addTask {
+          let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await downloader.run(from: source, to: destination) { _ in }
+          }
+          await #expect(throws: CancellationError.self) { try await task.value }
+        }
+      }
+    }
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    expectNoDifference(try stagingFiles(), [])
+  }
+
   // MARK: - Stream
 
   @Test func streamReportsProgressThenCompletion() async throws {

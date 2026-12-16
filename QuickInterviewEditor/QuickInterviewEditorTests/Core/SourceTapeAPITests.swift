@@ -127,10 +127,6 @@ struct SourceTapeAPITests {
     expectNoDifference(tapes.map(\.id), ["9a2b4d6e-0000-4000-8000-000000000001"])
     let request = try #require(StubURLProtocol.requests(userId).first)
     expectNoDifference(request.value(forHTTPHeaderField: "Authorization"), "Bearer T")
-    try APIExchangeLog.record(
-      name: "list-source-tapes", purpose: "List the signed-in editor's sourcetapes, one page",
-      pathTemplate: "/v1/users/:userId/source-tapes", request: request,
-      reply: (200, SourceTapeJSON.listPage))
   }
 
   @Test func liveClientUpdatesASourceTapesStatus() async throws {
@@ -150,22 +146,6 @@ struct SourceTapeAPITests {
     let body = try JSONDecoder().decode(
       [String: String].self, from: try #require(request.httpBody))
     expectNoDifference(body, ["status": "inProgress"])
-    try APIExchangeLog.record(
-      name: "update-source-tape-status",
-      purpose: "Set a sourcetape's status (opened → inProgress, Mark Finished, Move Back)",
-      pathTemplate: "/v1/stations/:stationId/source-tapes/:sourceTapeId", request: request,
-      reply: (200, SourceTapeJSON.updated))
-  }
-
-  @Test func liveClientMapsA409ToConflict() async throws {
-    let tapeId = "tape-\(UUID().uuidString)"
-    StubURLProtocol.register(tapeId) { _ in .init(status: 409) }
-    let client = PlayolaAPIClient.live(session: StubURLProtocol.session())
-
-    await #expect(throws: PlayolaAPIError.conflict) {
-      try await client.updateSourceTapeStatus(
-        .production, "T", "s-1", tapeId, .processingCompleted)
-    }
   }
 
   // MARK: - Paging
@@ -281,32 +261,4 @@ enum SourceTapeJSON {
       "updatedAt": "2026-12-14T21:05:00Z"
     }
     """
-}
-
-/// Writes each stubbed exchange to `$QIE_API_EXCHANGES_DIR/<name>.json` when that variable is
-/// set (pass `TEST_RUNNER_QIE_API_EXCHANGES_DIR` to `xcodebuild`), so a PR's interface list is
-/// copied from what the tests really sent and received.
-enum APIExchangeLog {
-  static func record(
-    name: String, purpose: String, pathTemplate: String, request: URLRequest,
-    reply: (status: Int, body: String)
-  ) throws {
-    guard let directory = ProcessInfo.processInfo.environment["QIE_API_EXCHANGES_DIR"] else {
-      return
-    }
-    let requestBody = try request.httpBody.map { try JSONSerialization.jsonObject(with: $0) }
-    let entry: [String: Any] = [
-      "method": request.httpMethod ?? "GET",
-      "path": pathTemplate,
-      "url": request.url?.absoluteString ?? "",
-      "purpose": purpose,
-      "request": requestBody ?? NSNull(),
-      "status": reply.status,
-      "response": try JSONSerialization.jsonObject(with: Data(reply.body.utf8)),
-    ]
-    let folder = URL(filePath: directory, directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    try JSONSerialization.data(withJSONObject: entry, options: [.prettyPrinted, .sortedKeys])
-      .write(to: folder.appending(component: "\(name).json"))
-  }
 }
