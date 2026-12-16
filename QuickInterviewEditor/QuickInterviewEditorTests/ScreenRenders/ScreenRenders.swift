@@ -201,14 +201,7 @@ struct ScreenRenders {
           commands.markMenuLabel, isDisabled: commands.isMarkDisabled, isNew: true,
           separatorAbove: true),
       ]
-      let windowMenu: [MenuItem] = [
-        MenuItem("Minimize", shortcut: "⌘M"),
-        MenuItem("Zoom"),
-        MenuItem(queue.windowTitle, shortcut: "⇧⌘0", isNew: true, separatorAbove: true),
-        MenuItem("Bring All to Front", separatorAbove: true),
-        MenuItem(queue.windowTitle, separatorAbove: true),
-        MenuItem("✓ " + (project.suggestedDocumentName ?? "")),
-      ]
+      let windowMenu = Self.windowMenuItems(queue: queue, project: project)
       let context = Self.contextMenuItems(queue.contextMenu(for: SourcetapeFixtures.wildflowers.id))
       let view = HStack(alignment: .top, spacing: 40) {
         MenuColumn(title: "File", items: file)
@@ -334,6 +327,19 @@ struct ScreenRenders {
       sink: sink)
     model.sourcetapeBridge = queue.projectBridge
     return model
+  }
+
+  private static func windowMenuItems(
+    queue: SourcetapeQueueModel, project: ProjectModel
+  ) -> [MenuItem] {
+    [
+      MenuItem("Minimize", shortcut: "⌘M"),
+      MenuItem("Zoom"),
+      MenuItem(queue.windowTitle, shortcut: "⇧⌘0", isNew: true, separatorAbove: true),
+      MenuItem("Bring All to Front", separatorAbove: true),
+      MenuItem(queue.windowTitle, separatorAbove: true),
+      MenuItem("✓ " + (project.suggestedDocumentName ?? "")),
+    ]
   }
 
   private static func contextMenuItems(_ menu: SourcetapeQueueModel.ContextMenu) -> [MenuItem] {
