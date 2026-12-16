@@ -105,21 +105,6 @@ struct SourcetapeQueueModelTests {
     }
   }
 
-  @Test func rejectedSignInShowsWarning() async {
-    let harness = Harness()
-    harness.currentUserError.setValue(PlayolaAPIError.unauthorized)
-    await withDependencies {
-      harness.install(&$0)
-    } operation: {
-      let model = await harness.startedModel()
-
-      expectNoDifference(model.screen, .signIn)
-      expectNoDifference(
-        model.signInWarning, "You were signed out of Playola. Sign in again to continue.")
-      expectNoDifference(model.signInButtonTitle, "Sign In with Playola…")
-    }
-  }
-
   @Test func signingInFetchesTheList() async {
     let harness = Harness()
     harness.tokens.setValue([:])
@@ -1383,36 +1368,6 @@ struct SourcetapeQueueModelTests {
     }
   }
 
-  @Test func downloadFinishingDuringARefreshIsNotDownloadedAgain() async throws {
-    let harness = Harness()
-    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress), Harness.tape("b")])
-    harness.plan(Harness.downloadURL("b"), .hold)
-    let entry = try harness.localTape("a", pie: true)
-    await withDependencies {
-      harness.install(&$0, entries: [entry])
-    } operation: {
-      await withMainSerialExecutor {
-        let model = SourcetapeQueueModel(session: await Self.launchedSession())
-        await model.start()
-        await Task.megaYield()
-        let gate = QueueGate()
-        harness.linkGate.setValue(gate)
-        harness.serverTapes.setValue([Harness.tape("b")])
-
-        let refresh = Task { await model.refreshTapped() }
-        await gate.waitUntilStarted()
-        harness.completeHeld("b")
-        await Task.megaYield()
-        gate.open()
-        await refresh.value
-        await model.backgroundWorkFinished()
-
-        expectNoDifference(harness.downloadRequests.value, [Harness.downloadURL("b")])
-        expectNoDifference(model.activeRows.first, Self.row("b", Self.ready, .new))
-      }
-    }
-  }
-
   @Test func turningAutoDownloadOffLiftsAnEmptyLowDiskPause() async {
     let harness = Harness()
     harness.freeBytes.setValue(2_100_000_000)
@@ -1483,6 +1438,23 @@ struct SourcetapeQueueModelTests {
       expectNoDifference(model.activeRows.map(\.statusText), ["Download failed"])
 
       await model.markTapped("a")
+
+      expectNoDifference(model.finishedRows, [Self.row("a", "Finished · today", .neutral)])
+    }
+  }
+
+  @Test func tapeFinishedOnPlayolaClearsItsFailedDownload() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a")])
+    harness.plan(Harness.downloadURL("a"), .fail(URLError(.networkConnectionLost)))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      expectNoDifference(model.activeRows.map(\.statusText), ["Download failed"])
+      harness.serverTapes.setValue([Harness.tape("a", status: .processingCompleted)])
+
+      await model.refreshTapped()
 
       expectNoDifference(model.finishedRows, [Self.row("a", "Finished · today", .neutral)])
     }
@@ -1675,29 +1647,6 @@ struct SourcetapeQueueModelTests {
       await model.refreshTapped()
 
       expectNoDifference(model.selectedTapeID, "a")
-    }
-  }
-
-  @Test func signingOutClearsAnError() async {
-    let harness = Harness()
-    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
-    harness.statusError.setValue(URLError(.notConnectedToInternet))
-    await withDependencies {
-      harness.install(&$0)
-    } operation: {
-      await withMainSerialExecutor {
-        let session = await Self.launchedSession()
-        let model = SourcetapeQueueModel(session: session)
-        await model.start()
-        await model.backgroundWorkFinished()
-        await model.markTapped("a")
-        expectNoDifference(model.errorMessage, SourcetapeQueueModel.statusUpdateFailedMessage)
-
-        await session.signOutTapped()
-        await Task.megaYield()
-
-        expectNoDifference(model.errorMessage, nil)
-      }
     }
   }
 

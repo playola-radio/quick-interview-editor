@@ -165,6 +165,7 @@ final class SourcetapeWindowRegistry {
 
   func focus(key: TapeIndexKey) -> Bool {
     guard let window = window(for: key) else { return false }
+    if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
     return true
   }

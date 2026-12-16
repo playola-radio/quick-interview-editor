@@ -78,7 +78,7 @@ final class SourcetapeQueueModel: ViewModel {
     var buttonTitle: String
   }
 
-  enum DownloadState: Equatable {
+  private enum DownloadState: Equatable {
     case waiting
     case downloading(TapeDownloadProgress?)
     /// Why the download failed, as the row words it.
@@ -86,7 +86,7 @@ final class SourcetapeQueueModel: ViewModel {
   }
 
   /// A tape with a local `.pie` that Playola no longer lists (or rejected with a 409).
-  struct RemovedTape: Equatable, Identifiable {
+  private struct RemovedTape: Equatable, Identifiable {
     var id: SourceTape.ID
     var lastKnown: SourceTape?
     var link: PlayolaTapeLink?
@@ -102,26 +102,26 @@ final class SourcetapeQueueModel: ViewModel {
     var task: Task<Void, Never>
   }
 
-  static let lowDiskThresholdBytes: Int64 = 5_000_000_000
-  static let refreshInterval: Duration = .seconds(60)
-  static let maxConcurrentDownloads = 2
+  private static let lowDiskThresholdBytes: Int64 = 5_000_000_000
+  private static let refreshInterval: Duration = .seconds(60)
+  private static let maxConcurrentDownloads = 2
 
   // MARK: - Properties
-  @ObservationIgnored let session: PlayolaSessionModel
+  @ObservationIgnored private let session: PlayolaSessionModel
 
   private(set) var tapes: IdentifiedArrayOf<SourceTape> = [] {
     didSet { clearHiddenSelection() }
   }
-  private(set) var removedTapes: IdentifiedArrayOf<RemovedTape> = [] {
+  private var removedTapes: IdentifiedArrayOf<RemovedTape> = [] {
     didSet { clearHiddenSelection() }
   }
-  private(set) var indexEntries: [SourceTape.ID: ResolvedTapeIndexEntry] = [:]
-  private(set) var downloadStates: [SourceTape.ID: DownloadState] = [:]
-  private(set) var fetchFailed = false
-  private(set) var isRefreshing = false
+  private var indexEntries: [SourceTape.ID: ResolvedTapeIndexEntry] = [:]
+  private var downloadStates: [SourceTape.ID: DownloadState] = [:]
+  private var fetchFailed = false
+  private var isRefreshing = false
   private(set) var lastCheckedAt: Date?
-  private(set) var lowDiskFreeBytes: Int64?
-  private(set) var pendingOpen: Set<SourceTape.ID> = []
+  private var lowDiskFreeBytes: Int64?
+  @ObservationIgnored private var pendingOpen: Set<SourceTape.ID> = []
   var selectedTapeID: SourceTape.ID? {
     didSet { clearHiddenSelection() }
   }
@@ -609,7 +609,13 @@ final class SourcetapeQueueModel: ViewModel {
     }
     var entries = entries
     for (id, entry) in indexEntries where entry != entriesBefore[id] { entries[id] = entry }
-    indexEntries = entries.merging(indexEntries) { snapshot, _ in snapshot }
+    indexEntries = entries
+    for tape in fresh
+    where tape.status == .processingCompleted && tapes[id: tape.id]?.status != .processingCompleted
+      && downloadStates[tape.id] != nil && activeDownloads[tape.id] == nil
+    {
+      dropQueuedDownload(tape.id)
+    }
     let selected = selectedTapeID
     tapes = fresh
     removedTapes = removed
@@ -875,7 +881,7 @@ final class SourcetapeQueueModel: ViewModel {
     tapes[id: updated.id] = merged
   }
 
-  static let statusUpdateFailedMessage =
+  private static let statusUpdateFailedMessage =
     "Couldn't update this sourcetape on Playola. Check your connection and try again."
   static let removedOnPlayolaMessage = "This sourcetape was removed on Playola."
 
@@ -1063,7 +1069,7 @@ final class SourcetapeQueueModel: ViewModel {
     ].compactMap { $0 }.joined(separator: " · ")
   }
 
-  static func durationText(milliseconds: Int) -> String {
+  private static func durationText(milliseconds: Int) -> String {
     let totalSeconds = milliseconds / 1000
     let hours = totalSeconds / 3600
     let minutes = (totalSeconds % 3600) / 60
