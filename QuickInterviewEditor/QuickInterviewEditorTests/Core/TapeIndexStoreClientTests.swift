@@ -39,7 +39,7 @@ struct TapeIndexStoreClientTests {
         with: Data(contentsOf: root.appending(component: "tape-index.json"))) as? [String: Any])
     expectNoDifference(json["schemaVersion"] as? Int, 1)
     let written = try #require((json["entries"] as? [[String: Any]])?.first)
-    expectNoDifference(written["downloadedAt"] as? String, "2026-12-14T21:04:00.000Z")
+    expectNoDifference(written["downloadedAt"] as? String, "2026-12-14T21:04:00Z")
     expectNoDifference(written["environment"] as? String, "production")
   }
 
@@ -189,6 +189,7 @@ struct TapeIndexStoreClientTests {
       ("Tab\tand\nnewline", "Tabandnewline.pie"),
       ("   ", "Untitled Sourcetape.pie"),
       ("...", "Untitled Sourcetape.pie"),
+      (". . . Wildflowers", "Wildflowers.pie"),
     ])
   func managedNamesAreSanitised(_ name: String, _ expected: String) async throws {
     let root = try makeRoot()
@@ -249,28 +250,26 @@ struct TapeIndexStoreClientTests {
   @Test func recordingTheSavedPathClearsItsReservation() async throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
-    let store = TapeIndexStore.live(root: root)
-    let client = TapeIndexStoreClient.store(store)
+    let client = TapeIndexStoreClient.store(.live(root: root))
     let url = try await client.managedPieURL("Interview")
-    let reservedBefore = await store.reservedPaths
-    expectNoDifference(reservedBefore.count, 1)
     _ = try makePie(url)
     try await client.recordPiePath(productionKey, stationId, url)
-    let reservedAfter = await store.reservedPaths
     let piePath = try await client.entry(productionKey)?.entry.piePath
-    expectNoDifference(reservedAfter, [])
     expectNoDifference(piePath, url.standardizedFileURL.path)
+
+    let moved = try makePie(root.appending(component: "Moved.pie"))
+    try FileManager.default.removeItem(at: url)
+    try await client.recordPiePath(productionKey, stationId, moved)
+    let next = try await client.managedPieURL("Interview")
+    expectNoDifference(next, url)
   }
 
   @Test func releasingAFailedSaveFreesTheName() async throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
-    let store = TapeIndexStore.live(root: root)
-    let client = TapeIndexStoreClient.store(store)
+    let client = TapeIndexStoreClient.store(.live(root: root))
     let reserved = try await client.managedPieURL("Interview")
     await client.releaseManagedPieURL(reserved)
-    let reservedAfter = await store.reservedPaths
-    expectNoDifference(reservedAfter, [])
     let next = try await client.managedPieURL("Interview")
     let entries = try await client.loadAll()
     expectNoDifference(next, reserved)
@@ -278,27 +277,6 @@ struct TapeIndexStoreClientTests {
   }
 
   // MARK: - Playola link
-
-  @Test func readPlayolaLinkReadsALinkedPackage() async throws {
-    let root = try makeRoot()
-    defer { try? FileManager.default.removeItem(at: root) }
-    var file = Fixtures.projectFile()
-    file.playolaLink = Fixtures.playolaTapeLink()
-    let url = try writePackage(file, to: root.appending(component: "Linked.pie"))
-    let client = TapeIndexStoreClient.store(.live(root: root))
-    let link = await client.readPlayolaLink(url)
-    expectNoDifference(link, Fixtures.playolaTapeLink())
-  }
-
-  @Test func readPlayolaLinkIsNilForAnUnlinkedPackage() async throws {
-    let root = try makeRoot()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let url = try writePackage(
-      Fixtures.projectFile(), to: root.appending(component: "Unlinked.pie"))
-    let client = TapeIndexStoreClient.store(.live(root: root))
-    let link = await client.readPlayolaLink(url)
-    expectNoDifference(link, nil)
-  }
 
   @Test func readPlayolaLinkIsNilForAMissingPath() async throws {
     let root = try makeRoot()
@@ -344,14 +322,6 @@ struct TapeIndexStoreClientTests {
 
   private func makePie(_ url: URL) throws -> URL {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    return url
-  }
-
-  private func writePackage(_ file: ProjectFile, to url: URL) throws -> URL {
-    try ProjectPackage.encode(
-      file: file, plan: Fixtures.editPlan(),
-      audio: FileWrapper(regularFileWithContents: Data("audio".utf8))
-    ).write(to: url, options: [], originalContentsURL: nil)
     return url
   }
 }

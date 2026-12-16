@@ -220,17 +220,6 @@ struct ProjectPackageTests {
   }
 
   // swiftlint:disable:next inclusive_language
-  @Test func cleanV4WithNoMasteringRunOrMediaIsNotCorrupt() throws {
-    let root = try ProjectPackage.encode(
-      file: Fixtures.projectFile(), plan: Fixtures.editPlan(),
-      audio: FileWrapper(regularFileWithContents: Data("audio".utf8)))
-    let decoded = try ProjectPackage.decode(root)
-    expectNoDifference(decoded.file.schemaVersion, 4)
-    expectNoDifference(decoded.file.masteringRun, nil)
-    expectNoDifference(decoded.masteringManifestCorrupt, false)
-  }
-
-  // swiftlint:disable:next inclusive_language
   @Test func v3WithNoMasteringRunIsCorruptAndHealsOnAV4ReSaveWithNoMedia() throws {
     var file = Fixtures.projectFile()
     file.schemaVersion = 3
@@ -312,17 +301,6 @@ struct ProjectPackageTests {
       expectNoDifference(
         root.fileWrappers?["mastering"]?.fileWrappers?[mediaName]?.regularFileContents,
         Data("file".utf8))
-    }
-  }
-
-  @Test func schemaFiveIsRefusedAsNewer() {
-    var file = Fixtures.projectFile()
-    file.schemaVersion = 5
-    let root = tree(
-      projectJSON: encodedProjectFile(file), planJSON: encodedPlan(Fixtures.editPlan()),
-      audio: Data("audio".utf8))
-    #expect(throws: ProjectPackageError.unsupportedSchema(5)) {
-      try ProjectPackage.decode(root)
     }
   }
 

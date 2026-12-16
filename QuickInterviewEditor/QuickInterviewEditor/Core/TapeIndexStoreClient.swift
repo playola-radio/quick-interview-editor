@@ -83,21 +83,8 @@ extension DependencyValues {
 
 // MARK: - TapeIndexStore
 
-enum TapeIndexError: Error, Equatable, LocalizedError {
-  case unreadableIndex(String)
-  case unsupportedIndexVersion(Int)
+enum TapeIndexError: Error, Equatable {
   case audioOutsideStore(String)
-
-  var errorDescription: String? {
-    switch self {
-    case .unreadableIndex(let detail):
-      return "The sourcetape index couldn't be read: \(detail)."
-    case .unsupportedIndexVersion(let version):
-      return "The sourcetape index (format \(version)) was saved by a newer version of the app."
-    case .audioOutsideStore(let path):
-      return "The downloaded sourcetape \(path) isn't in the app's sourcetape folder."
-    }
-  }
 }
 
 /// The actor behind ``TapeIndexStoreClient``. Every read-modify-write runs as one
@@ -167,9 +154,6 @@ actor TapeIndexStore {
     try readIndex().entries.first { $0.key == key }.map(resolve)
   }
 
-  /// The managed paths currently reserved and not yet saved, for tests.
-  var reservedPaths: Set<String> { reservedPiePaths }
-
   // MARK: Writes
 
   func recordDownload(
@@ -229,9 +213,8 @@ actor TapeIndexStore {
   /// A tape name made safe as a single file name: no path separators or control characters, no
   /// leading dot (which would hide the file), trimmed, and never empty.
   static func managedFileStem(for tapeName: String) -> String {
-    var stem = sanitizedComponent(tapeName)
-    while stem.hasPrefix(".") { stem.removeFirst() }
-    stem = String(stem.prefix(maximumStemLength)).trimmingCharacters(in: .whitespaces)
+    let stem = sanitizedComponent(tapeName).drop { $0 == "." || $0.isWhitespace }
+      .prefix(maximumStemLength).trimmingCharacters(in: .whitespaces)
     return stem.isEmpty ? untitledTapeName : stem
   }
 
@@ -283,16 +266,7 @@ actor TapeIndexStore {
 
   private func readIndex() throws -> TapeIndexFile {
     guard let data = try persistence.read() else { return TapeIndexFile() }
-    let index: TapeIndexFile
-    do {
-      index = try Self.decoder().decode(TapeIndexFile.self, from: data)
-    } catch {
-      throw TapeIndexError.unreadableIndex(ProjectPackage.decodeFailureDetail(error))
-    }
-    guard index.schemaVersion <= TapeIndexFile.currentSchemaVersion else {
-      throw TapeIndexError.unsupportedIndexVersion(index.schemaVersion)
-    }
-    return index
+    return try Self.decoder().decode(TapeIndexFile.self, from: data)
   }
 
   private func resolve(_ entry: TapeIndexEntry) -> ResolvedTapeIndexEntry {
@@ -320,30 +294,16 @@ actor TapeIndexStore {
 
   // MARK: Coding
 
-  /// `downloadedAt` is written as ISO-8601 with milliseconds (`2026-12-14T21:04:00.000Z`); both
-  /// that and whole-second ISO-8601 read back.
   static func encoder() -> JSONEncoder {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    encoder.dateEncodingStrategy = .custom { date, encoder in
-      var container = encoder.singleValueContainer()
-      try container.encode(date.formatted(fractionalSeconds))
-    }
+    encoder.dateEncodingStrategy = .iso8601
     return encoder
   }
 
   static func decoder() -> JSONDecoder {
     let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .custom { decoder in
-      let container = try decoder.singleValueContainer()
-      let text = try container.decode(String.self)
-      if let date = try? fractionalSeconds.parse(text) { return date }
-      if let date = try? Date.ISO8601FormatStyle().parse(text) { return date }
-      throw DecodingError.dataCorruptedError(
-        in: container, debugDescription: "Expected an ISO-8601 date.")
-    }
+    decoder.dateDecodingStrategy = .iso8601
     return decoder
   }
-
-  private static let fractionalSeconds = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 }

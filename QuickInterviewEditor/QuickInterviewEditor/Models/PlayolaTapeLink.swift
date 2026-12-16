@@ -4,7 +4,7 @@ import Foundation
 /// project is created from the sourcetape queue and never edited afterwards; `nil` for every
 /// locally imported project. The names are an offline display fallback only — the server's
 /// list response wins whenever it is available.
-struct PlayolaTapeLink: Codable, Equatable, Hashable, Sendable {
+struct PlayolaTapeLink: Codable, Equatable, Sendable {
   /// The server the tape was listed from, so the same id on two servers never collides.
   var environment: PlayolaEnvironment
   var stationId: String

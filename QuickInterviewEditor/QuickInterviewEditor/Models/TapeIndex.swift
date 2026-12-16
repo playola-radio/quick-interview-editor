@@ -2,7 +2,7 @@ import Foundation
 
 /// Identifies a Playola sourcetape across servers: the same tape id on two servers is two
 /// different tapes.
-struct TapeIndexKey: Hashable, Codable, Sendable {
+struct TapeIndexKey: Hashable, Sendable {
   var environment: PlayolaEnvironment
   var sourceTapeId: String
 }
