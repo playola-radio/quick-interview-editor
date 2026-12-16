@@ -55,6 +55,7 @@ struct ProjectView: View {
           }
         }
       }
+      .withoutSharedBackground()
     }
   }
 
@@ -64,8 +65,10 @@ struct ProjectView: View {
         Button(model.markFinishedButtonTitle) {
           Task { await model.markFinishedTapped() }
         }
+        .buttonStyle(.bordered)
         .disabled(model.isMarkFinishedDisabled)
       }
+      .withoutSharedBackground()
     }
   }
 
@@ -141,5 +144,17 @@ struct ProjectView: View {
       Button(model.retryButtonLabel) { Task { await model.retryTapped() } }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+extension ToolbarContent {
+  /// Draws the item as plain title-bar content rather than on the shared glass capsule, matching
+  /// the design's text indicator and bordered button.
+  @ToolbarContentBuilder fileprivate func withoutSharedBackground() -> some ToolbarContent {
+    if #available(macOS 26, *) {
+      sharedBackgroundVisibility(.hidden)
+    } else {
+      self
+    }
   }
 }
