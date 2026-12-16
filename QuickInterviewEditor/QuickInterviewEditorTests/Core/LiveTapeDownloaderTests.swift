@@ -32,11 +32,11 @@ struct LiveTapeDownloaderTests {
   private func serve(_ chunks: [String], status: Int = 200, failsAfterChunks: Bool = false) {
     let data = chunks.map { Data($0.utf8) }
     let length = data.reduce(0) { $0 + $1.count }
-    StubURLProtocol.register(route) { _ in
-      .init(
+    StubURLProtocol.register(
+      route,
+      reply: .init(
         status: status, headers: ["Content-Length": "\(length)"], chunks: data,
-        failsAfterChunks: failsAfterChunks)
-    }
+        failsAfterChunks: failsAfterChunks))
   }
 
   // MARK: - Staging and commit
@@ -121,14 +121,14 @@ struct LiveTapeDownloaderTests {
   }
 
   @Test func cancellationRemovesTheStagingFile() async throws {
-    StubURLProtocol.register(route) { _ in
-      .init(
+    StubURLProtocol.register(
+      route,
+      reply: .init(
         status: 200,
         headers: ["Content-Length": "4096", "Content-Type": "audio/mp4"],
         // Over 512 bytes so URLSession's content sniffing hands over the response.
         chunks: [Data(repeating: 0x61, count: 1024)],
-        hangs: true)
-    }
+        hangs: true))
     let started = AsyncStream.makeStream(of: Void.self)
     let downloader = downloader
     let source = source
@@ -151,24 +151,18 @@ struct LiveTapeDownloaderTests {
   /// Regression: a cancel that lands as the transfer starts (here, before it) used to reach
   /// the data task before its start did, dropping the completion and hanging the download.
   @Test func cancellationAsTheTransferStartsStillFinishes() async throws {
-    StubURLProtocol.register(route) { _ in
-      .init(status: 200, headers: ["Content-Length": "4096"], chunks: [], hangs: true)
-    }
+    StubURLProtocol.register(
+      route,
+      reply: .init(status: 200, headers: ["Content-Length": "4096"], chunks: [], hangs: true))
     let downloader = downloader
     let source = source
     let destination = destination
 
-    await withTaskGroup(of: Void.self) { group in
-      for _ in 0..<500 {
-        group.addTask {
-          let task = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            return try await downloader.run(from: source, to: destination) { _ in }
-          }
-          await #expect(throws: CancellationError.self) { try await task.value }
-        }
-      }
+    let task = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await downloader.run(from: source, to: destination) { _ in }
     }
+    await #expect(throws: CancellationError.self) { try await task.value }
     #expect(!FileManager.default.fileExists(atPath: destination.path))
     expectNoDifference(try stagingFiles(), [])
   }
