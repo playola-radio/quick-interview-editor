@@ -209,7 +209,7 @@ struct ProjectModelTests {
     editor.mutateDocument { $0.slices[id: slice.id]?.name = "Renamed" }
     await editor.undoTapped()
     expectNoDifference(record.commits.last?.file.masteringRun, run)
-    expectNoDifference(record.commits.last?.file.schemaVersion, 3)
+    expectNoDifference(record.commits.last?.file.schemaVersion, 4)
   }
   // swiftlint:disable:next inclusive_language
   @Test func prepareForMasteringReportsUnsavedWhenThereIsNoPackageURL() async throws {
@@ -353,7 +353,7 @@ struct ProjectModelTests {
       expectNoDifference(record.commits.count, 0)
 
       editor.mutateDocument { $0.speakerCountOverride = 3 }
-      expectNoDifference(record.commits.last?.file.schemaVersion, 2)
+      expectNoDifference(record.commits.last?.file.schemaVersion, 4)
       expectNoDifference(record.registerChangeCount, 1)
       expectNoDifference(editor.documentState.suggestionRecoveryOwnerID, nil)
     }
@@ -374,7 +374,7 @@ struct ProjectModelTests {
       let editor = try #require(model.editor)
       let task = Task { await editor.cutSuggestions.suggestCutsTapped() }
       await fixture.waitForRequests()
-      expectNoDifference(record.commits.last?.file.schemaVersion, 2)
+      expectNoDifference(record.commits.last?.file.schemaVersion, 4)
       #expect(editor.unfinishedSuggestionRun != nil)
       fixture.finish()
       await task.value

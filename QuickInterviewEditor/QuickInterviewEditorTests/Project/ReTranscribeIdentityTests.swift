@@ -79,6 +79,7 @@ struct ReTranscribeIdentityTests {
     file.masteringRun = MasteringRun(
       id: Fixtures.uuid(98), artist: "Artist",
       inputsDigest: "v1:x", parts: [])
+    file.playolaLink = Fixtures.playolaTapeLink()
     let model = ProjectModel(
       file: file,
       plan: Fixtures.editPlan(), audio: .sessionFile(Fixtures.canonicalAudioURL), sink: sink)
@@ -115,6 +116,7 @@ struct ReTranscribeIdentityTests {
     expectNoDifference(commit.file.source.canonicalByteCount, 4096)
     expectNoDifference(commit.file.content.speakerCountOverride, 5)
     expectNoDifference(commit.file.masteringRun, file.masteringRun)
+    expectNoDifference(commit.file.playolaLink, Fixtures.playolaTapeLink())
   }
 
   @Test func aRetiredEditorCannotClobberDocumentContentAfterReTranscribe() async throws {

@@ -6,9 +6,8 @@ import Testing
 
 struct ProjectFileTests {
   // swiftlint:disable:next inclusive_language
-  @Test func masteringRunUsesSchemaThreeOnlyWhenPresent() throws {
+  @Test func masteringRunRoundTripsAndAnUndecodableManifestReadsAsNil() throws {
     var file = Fixtures.projectFile()
-    expectNoDifference(ProjectFile.writtenSchemaVersion(for: file), 2)
     expectNoDifference(
       try ProjectPackage.projectDecoder().decode(
         ProjectFile.self,
@@ -17,7 +16,6 @@ struct ProjectFileTests {
     file.masteringRun = MasteringRun(
       id: Fixtures.uuid(1), artist: "Artist",
       inputsDigest: "v1:abc", parts: [])
-    expectNoDifference(ProjectFile.writtenSchemaVersion(for: file), 3)
     let data = try ProjectPackage.projectEncoder().encode(file)
     expectNoDifference(
       try ProjectPackage.projectDecoder().decode(ProjectFile.self, from: data), file)
@@ -29,6 +27,30 @@ struct ProjectFileTests {
         ProjectFile.self,
         from: malformed
       ).masteringRun, nil)
+  }
+
+  @Test func playolaLinkRoundTripsAndOlderFilesDefaultToNoLink() throws {
+    var file = Fixtures.projectFile()
+    file.playolaLink = Fixtures.playolaTapeLink()
+    let data = try ProjectPackage.projectEncoder().encode(file)
+    expectNoDifference(
+      try ProjectPackage.projectDecoder().decode(ProjectFile.self, from: data), file)
+
+    var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    expectNoDifference(
+      object["playolaLink"] as? [String: String],
+      [
+        "environment": "staging",
+        "stationId": "77c1f0aa-0000-4000-8000-000000000001",
+        "sourceTapeId": "9a2b4d6e-0000-4000-8000-000000000002",
+        "stationName": "Wildflowers Radio",
+        "sourceTapeName": "Wildflowers Interview",
+      ])
+    object["playolaLink"] = nil
+    object["schemaVersion"] = 2
+    let legacy = try JSONSerialization.data(withJSONObject: object)
+    expectNoDifference(
+      try ProjectPackage.projectDecoder().decode(ProjectFile.self, from: legacy).playolaLink, nil)
   }
 
   // swiftlint:disable:next inclusive_language
@@ -133,8 +155,9 @@ struct ProjectFileTests {
       try ProjectPackage.projectDecoder().decode(ProjectFile.self, from: data), file)
   }
 
-  @Test func currentSchemaVersionIsTwo() {
-    expectNoDifference(ProjectFile.currentSchemaVersion, 2)
+  @Test func everySaveWritesSchemaFourAndFourIsTheNewestReadable() {
+    expectNoDifference(ProjectFile.currentSchemaVersion, 4)
+    expectNoDifference(ProjectFile.maximumReadableSchemaVersion, 4)
   }
 
   @Test func decodesLeniently_missingOriginalPath() throws {

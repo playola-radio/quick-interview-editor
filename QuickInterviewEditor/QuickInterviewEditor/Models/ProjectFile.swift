@@ -3,8 +3,11 @@ import Foundation
 /// The serialized payload of a `.pie` project package: everything JSON-encodable
 /// about a project except the audio and the engine's own `plan.json` (spec A2/A4).
 struct ProjectFile: Codable, Equatable, Sendable {
-  static let currentSchemaVersion = 2
-  static let maximumReadableSchemaVersion = 3
+  /// Every save writes v4. v3 was skipped on purpose: shipped builds already read v3, so a v3
+  /// file with new fields would open there and be re-saved without them. v4 makes those builds
+  /// refuse the file with the friendly unsupported-format message instead.
+  static let currentSchemaVersion = 4
+  static let maximumReadableSchemaVersion = 4
 
   var schemaVersion: Int
   var source: ProjectSource
@@ -12,16 +15,14 @@ struct ProjectFile: Codable, Equatable, Sendable {
   var content: EditorDocumentState
   // swiftlint:disable:next inclusive_language
   var masteringRun: MasteringRun?
-
-  static func writtenSchemaVersion(for file: ProjectFile) -> Int {
-    file.masteringRun == nil ? currentSchemaVersion : maximumReadableSchemaVersion
-  }
+  /// The Playola sourcetape this project came from; `nil` for a locally imported project.
+  var playolaLink: PlayolaTapeLink?
 }
 
 extension ProjectFile {
   enum CodingKeys: String, CodingKey {
     // swiftlint:disable:next inclusive_language
-    case schemaVersion, source, engine, content, masteringRun
+    case schemaVersion, source, engine, content, masteringRun, playolaLink
   }
 
   init(from decoder: any Decoder) throws {
@@ -42,6 +43,7 @@ extension ProjectFile {
         """)
       masteringRun = nil
     }
+    playolaLink = try container.decodeIfPresent(PlayolaTapeLink.self, forKey: .playolaLink)
   }
 }
 

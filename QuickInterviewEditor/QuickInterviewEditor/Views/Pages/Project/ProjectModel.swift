@@ -126,7 +126,7 @@ final class ProjectModel: ViewModel {
     guard run.isStructurallyValid else { return .failure(.runMalformed) }
     guard run.healed(available: available) == run else { return .failure(.artifactsMissing) }
     file.masteringRun = run
-    file.schemaVersion = ProjectFile.writtenSchemaVersion(for: file)
+    file.schemaVersion = ProjectFile.currentSchemaVersion
     self.file = file
     masteringStaged = retained
     if run.referencedArtifacts.allSatisfy({ retained[$0.fileName] != nil }) {
@@ -499,9 +499,9 @@ final class ProjectModel: ViewModel {
       content: editor.documentState)
     if file?.source.originalFingerprint == newSource.originalFingerprint {
       newFile.masteringRun = file?.masteringRun
+      newFile.playolaLink = file?.playolaLink
     }
     let dropsRun = file?.masteringRun != nil && newFile.masteringRun == nil
-    newFile.schemaVersion = ProjectFile.writtenSchemaVersion(for: newFile)
     let replacedAudio = loadedAudio
     self.editor = editor
     file = newFile
@@ -675,7 +675,7 @@ final class ProjectModel: ViewModel {
       else { throw CancellationError() }
     }
     guard recoveryOwner == nil || recoveryOwner?.id == owner.id else { throw CancellationError() }
-    file.schemaVersion = ProjectFile.writtenSchemaVersion(for: file)
+    file.schemaVersion = ProjectFile.currentSchemaVersion
     file.content.suggestionRecoveryOwnerID = owner.id
     file.content.unfinishedSuggestionRun = capture.checkpoint
     self.file = file
@@ -960,9 +960,9 @@ final class ProjectModel: ViewModel {
     wireSuggestionRecovery(editor)
     editor.cutSuggestions.onExplicitSuggest = { [weak self, weak editor] in
       guard let self, let editor, self.editor === editor, var file = self.file,
-        file.schemaVersion < ProjectFile.currentSchemaVersion
+        file.schemaVersion == 1
       else { return }
-      file.schemaVersion = ProjectFile.writtenSchemaVersion(for: file)
+      file.schemaVersion = ProjectFile.currentSchemaVersion
       self.file = file
       editor.cutSuggestions.automaticSuggestionsEnabled = true
       self.sink.commit(file, nil, nil)
@@ -976,7 +976,7 @@ final class ProjectModel: ViewModel {
       guard let self, let editor, self.editor === editor, var file = self.file else { return }
       guard file.content != state else { return }
       file.content = state
-      file.schemaVersion = ProjectFile.writtenSchemaVersion(for: file)
+      file.schemaVersion = ProjectFile.currentSchemaVersion
       editor.cutSuggestions.automaticSuggestionsEnabled = true
       self.file = file
       self.sink.commit(file, nil, nil)
