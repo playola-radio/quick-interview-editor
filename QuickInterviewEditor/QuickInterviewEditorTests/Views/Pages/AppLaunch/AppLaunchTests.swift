@@ -31,6 +31,18 @@ struct AppLaunchTests {
     #expect(model.modelSetup != nil)
   }
 
+  @Test func launchSweepsStaleSourcetapeDownloads() {
+    let sweeps = LockIsolated(0)
+    _ = withDependencies {
+      $0.modelDownloader.installedLocation = { _ in nil }
+      $0.tapeDownloader.sweepStaleStaging = { sweeps.withValue { $0 += 1 } }
+    } operation: {
+      AppLaunchModel(requiresManagedModels: false)
+    }
+
+    expectNoDifference(sweeps.value, 1)
+  }
+
   @Test func viewAppearedStartsUpdater() {
     let started = LockIsolated(false)
     let model = withDependencies {

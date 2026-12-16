@@ -14,3 +14,10 @@ extension SharedKey where Self == AppStorageKey<PlayolaEnvironment>.Default {
     Self[.appStorage("playolaEnvironment"), default: .production]
   }
 }
+
+extension SharedKey where Self == AppStorageKey<Bool>.Default {
+  /// Whether new sourcetapes download as soon as they're assigned (the Settings checkbox).
+  static var autoDownloadNewSourcetapes: Self {
+    Self[.appStorage("autoDownloadNewSourcetapes"), default: true]
+  }
+}
