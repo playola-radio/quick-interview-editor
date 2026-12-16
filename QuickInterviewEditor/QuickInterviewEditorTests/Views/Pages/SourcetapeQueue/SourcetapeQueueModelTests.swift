@@ -310,7 +310,8 @@ struct SourcetapeQueueModelTests {
             Self.row("a", Self.ready, .new), Self.row("b", Self.ready, .new),
             Self.row("c", Self.ready, .new),
           ])
-        let entry = try #require(await harness.indexStore.value?.entry(Harness.key("a")))
+        @Dependency(\.tapeIndexStore) var tapeIndexStore
+        let entry = try #require(await tapeIndexStore.entry(Harness.key("a")))
         expectNoDifference(entry.resolvedAudioURL?.lastPathComponent, "a.wav")
         expectNoDifference(entry.entry.downloadedAt, Harness.now)
         expectNoDifference(harness.audioContents("a"), "new audio")
@@ -1515,6 +1516,187 @@ struct SourcetapeQueueModelTests {
 
         expectNoDifference(harness.listRequests.value.count, 2)
         model.windowClosed()
+      }
+    }
+  }
+
+  @Test func statusConfirmedDuringAFailedListFetchDoesNotOutliveIt() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      let gate = QueueGate()
+      harness.listGate.setValue(gate)
+      harness.listError.setValue(URLError(.timedOut))
+
+      let refresh = Task { await model.refreshTapped() }
+      await gate.waitUntilStarted()
+      await model.markTapped("a")
+      gate.open()
+      await refresh.value
+      harness.listGate.setValue(nil)
+      harness.listError.setValue(nil)
+
+      await model.markTapped("a")
+      await model.refreshTapped()
+
+      expectNoDifference(model.activeRows.map(\.id), ["a"])
+      expectNoDifference(model.finishedRows, [])
+    }
+  }
+
+  @Test func failedMarkFinishedKeepsAPausedDownload() async {
+    let harness = Harness()
+    harness.freeBytes.setValue(2_100_000_000)
+    harness.serverTapes.setValue([Harness.tape("a")])
+    harness.statusError.setValue(URLError(.notConnectedToInternet))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      await model.markTapped("a")
+
+      expectNoDifference(
+        model.activeRows, [Self.row("a", "Paused · not enough disk space", .neutral)])
+      expectNoDifference(model.banner?.kind, .lowDisk)
+    }
+  }
+
+  @Test func downloadFinishingDuringARefreshUpdatesAnIndexedTape() async throws {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress), Harness.tape("b")])
+    harness.plan(Harness.downloadURL("b"), .hold)
+    let entries = [try harness.localTape("a", pie: true), try harness.localTape("b", audio: nil)]
+    await withDependencies {
+      harness.install(&$0, entries: entries)
+    } operation: {
+      await withMainSerialExecutor {
+        let model = SourcetapeQueueModel(session: await Self.launchedSession())
+        await model.start()
+        await Task.megaYield()
+        let gate = QueueGate()
+        harness.linkGate.setValue(gate)
+        harness.serverTapes.setValue([Harness.tape("b")])
+
+        let refresh = Task { await model.refreshTapped() }
+        await gate.waitUntilStarted()
+        harness.completeHeld("b")
+        await Task.megaYield()
+        gate.open()
+        await refresh.value
+        await model.backgroundWorkFinished()
+
+        expectNoDifference(harness.downloadRequests.value, [Harness.downloadURL("b")])
+        expectNoDifference(model.activeRows.first, Self.row("b", Self.ready, .new))
+      }
+    }
+  }
+
+  @Test func conflictDuringARefreshKeepsTheTapeDropped() async throws {
+    let harness = Harness()
+    harness.serverTapes.setValue([
+      Harness.tape("a", status: .inProgress), Harness.tape("c", status: .inProgress),
+    ])
+    let entry = try harness.localTape("a", pie: true)
+    await withDependencies {
+      harness.install(&$0, entries: [entry])
+    } operation: {
+      await withMainSerialExecutor {
+        let model = await harness.startedModel()
+        let gate = QueueGate()
+        harness.linkGate.setValue(gate)
+        harness.serverTapes.setValue([Harness.tape("c", status: .inProgress)])
+        harness.statusError.setValue(PlayolaAPIError.conflict)
+
+        let refresh = Task { await model.refreshTapped() }
+        await gate.waitUntilStarted()
+        let mark = Task { await model.markTapped("c") }
+        await Task.megaYield()
+        gate.open()
+        await refresh.value
+        await mark.value
+
+        expectNoDifference(model.activeRows.map(\.id), ["a"])
+      }
+    }
+  }
+
+  @Test func tapeRestoredOnPlayolaAfterAConflictComesBack() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(PlayolaAPIError.conflict)
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      await model.markTapped("a")
+      await model.backgroundWorkFinished()
+
+      await model.refreshTapped()
+
+      expectNoDifference(model.activeRows.map(\.id), ["a"])
+    }
+  }
+
+  @Test func openingAgainAfterFreeingDiskSpaceDownloadsAndOpens() async {
+    let harness = Harness()
+    harness.freeBytes.setValue(2_100_000_000)
+    harness.serverTapes.setValue([Harness.tape("a")])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      await model.openTapped("a")
+      expectNoDifference(harness.downloadRequests.value, [])
+
+      harness.freeBytes.setValue(100_000_000_000)
+      await model.openTapped("a")
+      await model.backgroundWorkFinished()
+
+      expectNoDifference(harness.downloadRequests.value, [Harness.downloadURL("a")])
+      expectNoDifference(harness.documentEvents.value.count, 1)
+    }
+  }
+
+  @Test func selectedTapeRemovedOnPlayolaStaysSelected() async throws {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    let entry = try harness.localTape("a", pie: true)
+    await withDependencies {
+      harness.install(&$0, entries: [entry])
+    } operation: {
+      let model = await harness.startedModel()
+      model.selectedTapeID = "a"
+
+      harness.serverTapes.setValue([])
+      await model.refreshTapped()
+
+      expectNoDifference(model.selectedTapeID, "a")
+    }
+  }
+
+  @Test func signingOutClearsAnError() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(URLError(.notConnectedToInternet))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      await withMainSerialExecutor {
+        let session = await Self.launchedSession()
+        let model = SourcetapeQueueModel(session: session)
+        await model.start()
+        await model.backgroundWorkFinished()
+        await model.markTapped("a")
+        expectNoDifference(model.errorMessage, SourcetapeQueueModel.statusUpdateFailedMessage)
+
+        await session.signOutTapped()
+        await Task.megaYield()
+
+        expectNoDifference(model.errorMessage, nil)
       }
     }
   }

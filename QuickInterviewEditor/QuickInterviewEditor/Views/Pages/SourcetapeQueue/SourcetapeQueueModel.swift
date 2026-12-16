@@ -81,11 +81,8 @@ final class SourcetapeQueueModel: ViewModel {
   enum DownloadState: Equatable {
     case waiting
     case downloading(TapeDownloadProgress?)
-    case failed(DownloadFailure)
-  }
-
-  enum DownloadFailure: Equatable {
-    case connectionLost, linkExpired, couldNotStore, noDownloadLink, playolaError
+    /// Why the download failed, as the row words it.
+    case failed(String)
   }
 
   /// A tape with a local `.pie` that Playola no longer lists (or rejected with a 409).
@@ -145,7 +142,6 @@ final class SourcetapeQueueModel: ViewModel {
   @ObservationIgnored private var lastAccount: PlayolaAccount?
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
   @ObservationIgnored private var timerTask: Task<Void, Never>?
-  @ObservationIgnored private var foregroundTask: Task<Void, Never>?
   @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
   @ObservationIgnored private var waitingDownloads: [QueuedDownload] = []
   @ObservationIgnored private var activeDownloads: [SourceTape.ID: ActiveDownload] = [:]
@@ -305,7 +301,7 @@ final class SourcetapeQueueModel: ViewModel {
     guard !didStart else { return }
     didStart = true
     let foreground = appLifecycle.didBecomeActive()
-    foregroundTask = Task { [weak self] in
+    Task { [weak self] in
       for await _ in foreground {
         await self?.refresh()
       }
@@ -406,7 +402,12 @@ final class SourcetapeQueueModel: ViewModel {
   /// Open from a row (double-click or context menu): brings forward the tape's window if one is
   /// open, else opens its `.pie`, else imports its downloaded audio — downloading it first.
   func openTapped(_ id: SourceTape.ID) async {
-    guard !pendingOpen.contains(id), let key = key(for: id) else { return }
+    if pendingOpen.contains(id) {
+      // Opening again while paused for disk space re-checks it, like Download does.
+      if downloadStates[id] == .waiting { enqueueDownload(id, userRequested: true) }
+      return
+    }
+    guard let key = key(for: id) else { return }
     if documents.focusOpenWindow(key) { return }
     pendingOpen.insert(id)
     await openWhenReady(id)
@@ -417,10 +418,10 @@ final class SourcetapeQueueModel: ViewModel {
     guard let tape = tapes[id: id] else { return }
     let status: SourceTapeStatus =
       tape.status == .processingCompleted ? .inProgress : .processingCompleted
+    guard await updateStatus(id, to: status) else { return }
     if status == .processingCompleted, downloadStates[id] != nil, activeDownloads[id] == nil {
       dropQueuedDownload(id)
     }
-    await updateStatus(id, to: status)
   }
 
   /// The row's inline Download or Retry button, and the context menu's Retry Download.
@@ -503,6 +504,7 @@ final class SourcetapeQueueModel: ViewModel {
     lastCheckedAt = nil
     lowDiskFreeBytes = nil
     selectedTapeID = nil
+    errorMessage = nil
   }
 
   /// Refreshes the list, joining a refresh already in flight.
@@ -522,6 +524,8 @@ final class SourcetapeQueueModel: ViewModel {
       guard generation == self.generation else { return }
       refreshTask = nil
       isRefreshing = false
+      settledStatus = [:]
+      conflicted = []
     }
     refreshTask = task
     return task
@@ -545,13 +549,16 @@ final class SourcetapeQueueModel: ViewModel {
       return
     }
     guard isCurrent(generation) else { return }
+    let entriesBefore = indexEntries
     let entries = (try? await tapeIndexStore.loadAll()) ?? []
     guard isCurrent(generation) else { return }
     var entriesByID: [SourceTape.ID: ResolvedTapeIndexEntry] = [:]
     for entry in entries where entry.entry.environment == environment {
       entriesByID[entry.entry.sourceTapeId] = entry
     }
-    await apply(fetched: fetched, entries: entriesByID, generation: generation)
+    await apply(
+      fetched: fetched, entries: entriesByID, entriesBefore: entriesBefore,
+      generation: generation)
   }
 
   /// The signed-in user, loading it first when launch couldn't reach Playola. `nil` (with the
@@ -576,7 +583,8 @@ final class SourcetapeQueueModel: ViewModel {
   }
 
   private func apply(
-    fetched: [SourceTape], entries: [SourceTape.ID: ResolvedTapeIndexEntry], generation: Int
+    fetched: [SourceTape], entries: [SourceTape.ID: ResolvedTapeIndexEntry],
+    entriesBefore: [SourceTape.ID: ResolvedTapeIndexEntry], generation: Int
   ) async {
     var fresh = IdentifiedArray(uniqueElements: fetched)
     let missing = Set(tapes.ids).union(removedTapes.ids).union(entries.keys)
@@ -589,7 +597,9 @@ final class SourcetapeQueueModel: ViewModel {
       guard isCurrent(generation) else { return }
       removed.append(RemovedTape(id: id, lastKnown: lastKnown, link: link))
     }
-    for id in missing {
+    // A 409 can land while the links above are read; its row is already built.
+    for id in conflicted where removed[id: id] == nil { removed[id: id] = removedTapes[id: id] }
+    for id in missing.union(conflicted) {
       fresh.remove(id: id)
       dropLocalWork(id)
     }
@@ -597,10 +607,13 @@ final class SourcetapeQueueModel: ViewModel {
     where fresh[id: id] != nil {
       fresh[id: id]?.status = status
     }
-    settledStatus = [:]
+    var entries = entries
+    for (id, entry) in indexEntries where entry != entriesBefore[id] { entries[id] = entry }
     indexEntries = entries.merging(indexEntries) { snapshot, _ in snapshot }
+    let selected = selectedTapeID
     tapes = fresh
     removedTapes = removed
+    selectedTapeID = selected
     lastCheckedAt = now
     fetchFailed = false
     enqueueNewTapes()
@@ -687,7 +700,7 @@ final class SourcetapeQueueModel: ViewModel {
     var hasRetriedExpiredLink = false
     while true {
       guard let tape = tapes[id: id], let source = tape.downloadUrl else {
-        finishDownload(id, failure: .noDownloadLink)
+        finishDownload(id, failure: "Playola didn't provide the audio")
         return
       }
       let destination = tapeIndexStore.audioDestination(key, source.pathExtension)
@@ -699,7 +712,7 @@ final class SourcetapeQueueModel: ViewModel {
           return
         }
         guard let completed else {
-          finishDownload(id, failure: .connectionLost)
+          finishDownload(id, failure: Self.connectionLost)
           return
         }
         try await tapeIndexStore.recordDownload(key, tape.stationId, completed, now)
@@ -745,7 +758,7 @@ final class SourcetapeQueueModel: ViewModel {
     if pendingOpen.contains(id) { await openWhenReady(id) }
   }
 
-  private func finishDownload(_ id: SourceTape.ID, failure: DownloadFailure) {
+  private func finishDownload(_ id: SourceTape.ID, failure: String) {
     activeDownloads[id] = nil
     downloadStates[id] = .failed(failure)
     pendingOpen.remove(id)
@@ -760,13 +773,16 @@ final class SourcetapeQueueModel: ViewModel {
     try? FileManager.default.removeItem(at: destination)
   }
 
-  private static func failure(for error: any Error) -> DownloadFailure {
+  private static let connectionLost = "connection lost"
+
+  private static func failure(for error: any Error) -> String {
     switch error {
-    case is URLError: .connectionLost
-    case TapeDownloadError.incomplete: .connectionLost
-    case TapeDownloadError.expiredURL: .linkExpired
-    case TapeDownloadError.couldNotStore, is TapeIndexError, is CocoaError: .couldNotStore
-    default: .playolaError
+    case is URLError: connectionLost
+    case TapeDownloadError.incomplete: connectionLost
+    case TapeDownloadError.expiredURL: "the download link expired"
+    case TapeDownloadError.couldNotStore, is TapeIndexError, is CocoaError:
+      "couldn't save the audio"
+    default: "Playola returned an error"
     }
   }
 
@@ -805,20 +821,22 @@ final class SourcetapeQueueModel: ViewModel {
     await updateStatus(id, to: .inProgress)
   }
 
-  /// Ignored while the tape's previous status update is still in flight.
-  private func updateStatus(_ id: SourceTape.ID, to status: SourceTapeStatus) async {
-    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return }
+  /// Ignored while the tape's previous status update is still in flight. `true` once Playola
+  /// confirmed the new status.
+  @discardableResult
+  private func updateStatus(_ id: SourceTape.ID, to status: SourceTapeStatus) async -> Bool {
+    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return false }
     let environment = account.environment
     let generation = generation
     let previous = tape.status
     tapes[id: id]?.status = status
     pendingStatus[id] = status
     let token = try? await tokenStore.load(environment)
-    guard isCurrent(generation) else { return }
+    guard isCurrent(generation) else { return false }
     guard let token else {
-      rollBackStatus(id, optimistic: status, previous: previous)
+      rollBackStatus(id, previous: previous)
       errorMessage = Self.statusUpdateFailedMessage
-      return
+      return false
     }
     let result: Result<SourceTape, any Error>
     do {
@@ -827,21 +845,23 @@ final class SourcetapeQueueModel: ViewModel {
     } catch {
       result = .failure(error)
     }
-    guard isCurrent(generation) else { return }
+    guard isCurrent(generation) else { return false }
     switch result {
     case .success(let updated):
       pendingStatus[id] = nil
       if refreshTask != nil { settledStatus[id] = updated.status }
       merge(updated)
+      return true
     case .failure(PlayolaAPIError.unauthorized):
-      rollBackStatus(id, optimistic: status, previous: previous)
+      rollBackStatus(id, previous: previous)
       await session.handleUnauthorized(token: token, environment: environment)
     case .failure(PlayolaAPIError.conflict):
       await tapeConflicted(id, previous: previous, generation: generation)
     case .failure:
-      rollBackStatus(id, optimistic: status, previous: previous)
+      rollBackStatus(id, previous: previous)
       errorMessage = Self.statusUpdateFailedMessage
     }
+    return false
   }
 
   /// The PUT answers without the station or counts, so those stay from the list.
@@ -859,12 +879,9 @@ final class SourcetapeQueueModel: ViewModel {
     "Couldn't update this sourcetape on Playola. Check your connection and try again."
   static let removedOnPlayolaMessage = "This sourcetape was removed on Playola."
 
-  private func rollBackStatus(
-    _ id: SourceTape.ID, optimistic: SourceTapeStatus, previous: SourceTapeStatus
-  ) {
-    guard pendingStatus[id] == optimistic else { return }
+  private func rollBackStatus(_ id: SourceTape.ID, previous: SourceTapeStatus) {
     pendingStatus[id] = nil
-    if tapes[id: id]?.status == optimistic { tapes[id: id]?.status = previous }
+    tapes[id: id]?.status = previous
   }
 
   /// A 409: Playola rejected the tape. With a local `.pie` the row turns into a removed row;
@@ -1013,7 +1030,7 @@ final class SourcetapeQueueModel: ViewModel {
     case .failed(let failure):
       row.statusText = "Download failed"
       row.statusTone = .failed
-      row.errorText = "Couldn't download — \(Self.failureReason(failure))"
+      row.errorText = "Couldn't download — \(failure)"
       row.inlineButtonTitle = "Retry"
     case nil:
       applyStatus(of: tape, to: &row)
@@ -1044,16 +1061,6 @@ final class SourcetapeQueueModel: ViewModel {
       stationName.flatMap { $0.isEmpty ? nil : $0 },
       createdAt.map { "Added \(dayText($0))" },
     ].compactMap { $0 }.joined(separator: " · ")
-  }
-
-  private static func failureReason(_ failure: DownloadFailure) -> String {
-    switch failure {
-    case .connectionLost: "connection lost"
-    case .linkExpired: "the download link expired"
-    case .couldNotStore: "couldn't save the audio"
-    case .noDownloadLink: "Playola didn't provide the audio"
-    case .playolaError: "Playola returned an error"
-    }
   }
 
   static func durationText(milliseconds: Int) -> String {

@@ -79,7 +79,6 @@ final class SourcetapeQueueHarness: Sendable {
   let openWindows = LockIsolated<Set<TapeIndexKey>>([])
   let playolaLinks = LockIsolated<[String: PlayolaTapeLink]>([:])
   let linkGate = LockIsolated<QueueGate?>(nil)
-  let indexStore: LockIsolated<TapeIndexStoreClient?> = LockIsolated(nil)
 
   // MARK: Fixtures
 
@@ -204,9 +203,7 @@ final class SourcetapeQueueHarness: Sendable {
       if let gate = linkGate.value { await gate.pass() }
       return playolaLinks.value[url.path]
     }
-    let finalStore = store
-    indexStore.setValue(finalStore)
-    values.tapeIndexStore = finalStore
+    values.tapeIndexStore = store
     values.sourcetapeDocuments = documents()
     values.appLifecycle = AppLifecycleClient(didBecomeActive: { [foreground] in foreground.stream })
   }
