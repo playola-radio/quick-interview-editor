@@ -13,6 +13,7 @@ struct ProjectHostView: View {
   @Environment(AppLaunchModel.self) private var launch
   @Environment(SuggestionSettingsModel.self) private var suggestionSettings
   @Environment(\.appearsActive) private var appearsActive
+  @Environment(\.sourcetapeQueueBridge) private var sourcetapeBridge
 
   init(document: ProjectDocument, fileURL: URL?, session: PlayolaSessionModel) {
     self.document = document
@@ -22,14 +23,19 @@ struct ProjectHostView: View {
       file: content?.file, plan: content?.plan, audio: content?.audio, packageURL: fileURL,
       sink: document.sink, recoveryArchive: content?.recoveryArchive,
       masteringStaged: content?.masteringStaged ?? [:],
-      masteringStagingError: content?.masteringStagingError)
+      masteringStagingError: content?.masteringStagingError,
+      launchRequest: document.launchRequest)
     _model = State(initialValue: project)
     _welcome = State(initialValue: WelcomePageModel(session: session, project: project))
   }
 
   var body: some View {
     content
-      .background(DocumentDefaultName(suggestedName: model.suggestedDocumentName))
+      .background(
+        DocumentWindowBridge(
+          suggestedName: model.suggestedDocumentName, sourcetapeKey: model.sourcetapeKey,
+          fileURL: fileURL, document: document)
+      )
       .focusedSceneValue(\.projectModel, model)
       .onChange(of: appearsActive, initial: true) { _, active in
         suggestionSettings.projectActivityChanged(model, appearsActive: active)
@@ -41,17 +47,24 @@ struct ProjectHostView: View {
       // per-init SaveStatus would orphan the visible indicator). Idempotent across re-appears.
       .onAppear {
         document.saveStatus = model.saveStatus
+        model.sourcetapeBridge = sourcetapeBridge
         launch.viewAppeared()
       }
       .onChange(of: fileURL) { _, url in
-        model.documentURLChanged(url)
+        let moved = model.documentURLChanged(url)
         suggestionSettings.projectUpdated(model)
+        // A managed save already took its new location itself.
+        guard moved else { return }
         Task { await model.documentLocationObserved() }
       }
       .onChange(of: model.saveStatus.isSaving) { _, _ in
         Task { await model.savedProjectObserved() }
       }
-      .task { await model.viewAppeared() }
+      // Keyed on model setup so a window opened for a sourcetape before the models were ready
+      // starts its import once setup finishes.
+      .task(id: launch.showsModelSetup) {
+        await model.viewAppeared(isModelSetupComplete: !launch.showsModelSetup)
+      }
       .onDisappear {
         suggestionSettings.projectClosed(model)
         Task { await model.viewDisappeared() }

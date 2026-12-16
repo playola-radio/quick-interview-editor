@@ -12,3 +12,10 @@ struct PlayolaTapeLink: Codable, Equatable, Sendable {
   var stationName: String
   var sourceTapeName: String
 }
+
+extension PlayolaTapeLink {
+  /// The tape's identity in the tape index and the window registry.
+  var key: TapeIndexKey {
+    TapeIndexKey(environment: environment, sourceTapeId: sourceTapeId)
+  }
+}

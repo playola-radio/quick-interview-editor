@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc private func menuDidAddItem(_ note: Notification) {
     guard let menu = note.object as? NSMenu else { return }
     SaveMenuSurgery.removePlainSave(from: menu)
+    nonisolated(unsafe) let added = menu
+    MainActor.assumeIsolated { _ = FileMenuSurgery.retarget(added) }
   }
 
   private func removePlainSave() {
@@ -39,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     MainActor.assumeIsolated {
       guard let menu = NSApp.mainMenu else { return }
       SaveMenuSurgery.removePlainSave(from: menu)
+      FileMenuSurgery.retarget(menu)
     }
   }
 }
@@ -65,7 +68,11 @@ struct QuickInterviewEditorApp: App {
 
   var body: some Scene {
     DocumentGroup(
-      newDocument: { ProjectDocument() },
+      // A window the sourcetape queue asked for carries its launch request; File ▸ New finds
+      // the slot empty and gets none.
+      newDocument: {
+        ProjectDocument(launchRequest: SourcetapeWindowRegistry.consumeLaunchRequest())
+      },
       editor: { configuration in
         ProjectHostView(
           document: configuration.document, fileURL: configuration.fileURL, session: session

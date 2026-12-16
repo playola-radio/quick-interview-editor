@@ -46,6 +46,7 @@ extension UTType {
 enum ProjectDocumentError: Error, Equatable, LocalizedError {
   case nothingToSave
   case missingPackageAudio(cause: String)
+  case windowNotReady
 
   var errorDescription: String? {
     switch self {
@@ -54,6 +55,7 @@ enum ProjectDocumentError: Error, Equatable, LocalizedError {
       return
         "The project's audio (audio/canonical.aiff) could not be found: \(cause), and the editor "
         + "hasn't loaded its own copy yet. Reopen the project and try again."
+    case .windowNotReady: return "The project's window isn't ready to save yet."
     }
   }
 }
@@ -127,7 +129,21 @@ final class ProjectDocument: ReferenceFileDocument {
   // swiftlint:disable:next inclusive_language
   private nonisolated static let masteringWriteLock = NSLock()
 
-  nonisolated init() {}
+  /// What a window opened from the sourcetape queue (or its Import Local Audio File…) starts
+  /// with. `nil` for File ▸ New and for every opened package.
+  nonisolated let launchRequest: DocumentLaunchRequest?
+  /// Set while a programmatic managed Save As is in flight: that save's completion handler, not
+  /// the wrapper build, reports saved/failed, because the disk write can fail after the wrapper
+  /// is built.
+  private nonisolated let managedSaveInFlight = Mutex(false)
+
+  nonisolated convenience init() {
+    self.init(launchRequest: nil)
+  }
+
+  nonisolated init(launchRequest: DocumentLaunchRequest?) {
+    self.launchRequest = launchRequest
+  }
 
   nonisolated convenience init(configuration: ReadConfiguration) throws {
     try self.init(reading: configuration.file)
@@ -173,6 +189,7 @@ final class ProjectDocument: ReferenceFileDocument {
     // swiftlint:disable:next inclusive_language
     masteringStagingFailures: [String: String]
   ) {
+    launchRequest = nil
     content = Content(
       file: file, plan: plan, audio: .packageChild(sessionCopy: nil),
       recoveryArchive: recoveryArchive, masteringStaged: masteringStaged,
@@ -278,14 +295,56 @@ final class ProjectDocument: ReferenceFileDocument {
   nonisolated func fileWrapper(snapshot: Snapshot, configuration: WriteConfiguration) throws
     -> FileWrapper
   {
-    let wrapper = try Self.makeFileWrapper(
-      snapshot: snapshot.content, existingFile: configuration.existingFile)
-    // Only a successfully built package clears the indicator, and only up to the generation
-    // this save actually wrote; a throw leaves it "Saving…".
-    let saved = snapshot.editGeneration
-    Task { @MainActor [weak self] in self?.saveStatus?.markSaved(upToGeneration: saved) }
-    return wrapper
+    try buildSaveWrapper(snapshot: snapshot, existingFile: configuration.existingFile)
   }
+
+  /// Builds the package for one save and reports the outcome to the indicator: a successfully
+  /// built package clears it up to the generation this save wrote; a thrown error marks it
+  /// failed before rethrowing. During a managed Save As the save's own completion reports
+  /// instead (`finishManagedSave`).
+  nonisolated func buildSaveWrapper(snapshot: Snapshot, existingFile: FileWrapper?) throws
+    -> FileWrapper
+  {
+    let generation = snapshot.editGeneration
+    let reportsOutcome = !managedSaveInFlight.withLock { $0 }
+    do {
+      let wrapper = try Self.makeFileWrapper(snapshot: snapshot.content, existingFile: existingFile)
+      if reportsOutcome {
+        Task { @MainActor [weak self] in self?.saveStatus?.markSaved(upToGeneration: generation) }
+      }
+      return wrapper
+    } catch {
+      AppLog.document.error(
+        "Couldn't build the project package: \(error.localizedDescription, privacy: .public)")
+      if reportsOutcome {
+        Task { @MainActor [weak self] in self?.saveStatus?.markFailed(generation: generation) }
+      }
+      throw error
+    }
+  }
+
+  // MARK: - Managed save
+
+  /// Starts a managed Save As: from now until `finishManagedSave`, the wrapper build leaves the
+  /// indicator alone. Returns the edit generation the save covers.
+  func beginManagedSave() -> Int {
+    managedSaveInFlight.withLock { $0 = true }
+    return editGeneration.withLock { $0 }
+  }
+
+  /// Reports a managed Save As's real outcome — the disk write included.
+  func finishManagedSave(generation: Int, error: (any Error)?) {
+    managedSaveInFlight.withLock { $0 = false }
+    if error == nil {
+      saveStatus?.markSaved(upToGeneration: generation)
+    } else {
+      saveStatus?.markFailed(generation: generation)
+    }
+  }
+
+  /// Performs the programmatic Save As to the managed location. Installed by the window's
+  /// `DocumentWindowBridge`, which owns the backing `NSDocument`; `nil` until the window exists.
+  var managedSaver: (@MainActor (URL) async throws -> Void)?
 
   /// Builds the package to write. Audio unchanged since the read reuses the on-disk package's
   /// own child wrapper so the AIFF is never re-serialized (spec A5); a save with nothing to reuse
@@ -390,7 +449,11 @@ final class ProjectDocument: ReferenceFileDocument {
       commit: { [weak self] file, plan, audio in self?.commit(file, plan: plan, audio: audio) },
       commitRecovery: { [weak self] file, archive in self?.commitRecovery(file, archive: archive) },
       commitMastering: { [weak self] file, staged in self?.commitMastering(file, staged: staged) },
-      registerChange: { [weak self] in self?.registerChange() })
+      registerChange: { [weak self] in self?.registerChange() },
+      saveToManagedURL: { [weak self] url in
+        guard let saver = self?.managedSaver else { throw ProjectDocumentError.windowNotReady }
+        try await saver(url)
+      })
   }
 
   func registerChange() {

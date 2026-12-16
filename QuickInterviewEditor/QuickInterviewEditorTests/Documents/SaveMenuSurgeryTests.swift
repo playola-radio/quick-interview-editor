@@ -7,7 +7,7 @@ import Testing
 /// `SaveMenuSurgery` removes the plain File ▸ Save (⌘S) command `DocumentGroup` installs, because
 /// pressing it deadlocks the main thread against autosave-in-place (HANG REPORT 2026-09-09). These
 /// exercise the pure menu edit against a hand-built File menu — no live `NSDocument`/`NSWindow` —
-/// mirroring `DocumentDefaultNameTests`.
+/// mirroring `DocumentWindowBridgeTests`.
 @MainActor
 struct SaveMenuSurgeryTests {
 

@@ -10,7 +10,19 @@ struct ProjectView: View {
     content
       .frame(minWidth: 1040, minHeight: 680)
       .background(Color.black)
-      .toolbar { saveStatusToolbar }
+      .toolbar {
+        saveStatusToolbar
+        markFinishedToolbar
+      }
+      .alert(
+        model.alertTitle,
+        isPresented: Binding(
+          get: { model.isPresentingAlert }, set: { if !$0 { model.alertDismissed() } })
+      ) {
+        Button(model.alertDismissLabel) { model.alertDismissed() }
+      } message: {
+        Text(model.alertMessage)
+      }
       .dropDestination(for: URL.self) { urls, _ in model.fileDropped(urls) }
       .fileImporter(
         isPresented: $model.isImporterPresented,
@@ -30,11 +42,33 @@ struct ProjectView: View {
           if model.isSaving {
             ProgressView().controlSize(.small)
           }
-          Text(model.saveStatusLabel)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+          if model.showsSaveFailure {
+            Image(systemName: model.saveFailureSymbol)
+              .foregroundStyle(.red)
+            Text(model.saveStatusLabel)
+              .font(.caption)
+              .foregroundStyle(.red)
+          } else {
+            Text(model.saveStatusLabel)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
         }
       }
+      .withoutSharedBackground()
+    }
+  }
+
+  @ToolbarContentBuilder private var markFinishedToolbar: some ToolbarContent {
+    if model.showsMarkFinished {
+      ToolbarItem(placement: .primaryAction) {
+        Button(model.markFinishedButtonTitle) {
+          Task { await model.markFinishedTapped() }
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.isMarkFinishedDisabled)
+      }
+      .withoutSharedBackground()
     }
   }
 
@@ -110,5 +144,22 @@ struct ProjectView: View {
       Button(model.retryButtonLabel) { Task { await model.retryTapped() } }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+extension ToolbarContent {
+  /// Draws the item as plain title-bar content rather than on the shared glass capsule, matching
+  /// the design's text indicator and bordered button.
+  @ToolbarContentBuilder fileprivate func withoutSharedBackground() -> some ToolbarContent {
+    // The API is in the macOS 26 SDK only; CI still builds with Xcode 16 (Swift 6.1).
+    #if compiler(>=6.2)
+      if #available(macOS 26, *) {
+        sharedBackgroundVisibility(.hidden)
+      } else {
+        self
+      }
+    #else
+      self
+    #endif
   }
 }
