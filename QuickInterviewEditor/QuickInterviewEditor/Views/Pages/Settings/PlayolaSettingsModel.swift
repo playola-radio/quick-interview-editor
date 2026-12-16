@@ -6,6 +6,7 @@ import Sharing
 final class PlayolaSettingsModel: ViewModel {
   // MARK: - Shared State
   @ObservationIgnored @Shared(.playolaAccount) var account
+  @ObservationIgnored @Shared(.autoDownloadNewSourcetapes) var autoDownload
 
   // MARK: - Initialization
   init(session: PlayolaSessionModel) {
@@ -70,6 +71,14 @@ final class PlayolaSettingsModel: ViewModel {
     account.isSignedOut && !isWaiting
   }
 
+  var sourcetapesHeader: String { "Sourcetapes" }
+  var autoDownloadLabel: String { "New sourcetapes:" }
+  var autoDownloadToggleTitle: String { "Download automatically" }
+  var autoDownloadHelp: String {
+    "New sourcetapes start downloading as soon as Playola assigns them to you. Turn this off to download each one yourself with its Download button."
+  }
+  var isAutoDownloadOn: Bool { autoDownload }
+
   var showsServerPicker: Bool { session.allowsServerSwitching }
   var serverHeader: String { "Server (debug builds only)" }
   var serverLabel: String { "Server:" }
@@ -88,6 +97,10 @@ final class PlayolaSettingsModel: ViewModel {
     } else {
       await session.signInTapped()
     }
+  }
+
+  func autoDownloadToggled(_ isOn: Bool) {
+    $autoDownload.withLock { $0 = isOn }
   }
 
   func environmentPicked(_ environment: PlayolaEnvironment) async {
