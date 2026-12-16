@@ -778,6 +778,30 @@ struct PlayolaSessionModelTests {
     }
   }
 
+  @Test func signOutCancelsTheStalledLoadARetryJoined() async {
+    let gate = Gate()
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "T"])
+      $0.playolaAPI.currentUser = { _, _ in
+        await gate.pass()
+        try Task.checkCancellation()
+        return Self.user
+      }
+    } operation: {
+      let model = PlayolaSessionModel()
+
+      let launch = Task { await model.appLaunched() }
+      await gate.waitUntilStarted()
+      let retry = Task { try await model.retryLoadCurrentUserIfNeeded() }
+      await Task.yield()
+      await model.signOutTapped()
+
+      await #expect(throws: CancellationError.self) { try await retry.value }
+      await launch.value
+    }
+  }
+
   // MARK: - Late answers
 
   @Test func staleMeAfterSignOutIsDropped() async {
@@ -893,6 +917,30 @@ struct PlayolaSessionModelTests {
   }
 
   // MARK: - Server switching
+
+  @Test func serverSwitchBeforeTheLaunchRestoreStartsRestoresOnlyTheNewServer() async {
+    let requests = LockIsolated<[MeRequest]>([])
+    await withDependencies {
+      Self.base(&$0)
+      $0.playolaTokenStore = .inMemory([.production: "P", .staging: "S"])
+      $0.playolaAPI.currentUser = { environment, token in
+        requests.withValue { $0.append(MeRequest(environment: environment, token: token)) }
+        return Self.user
+      }
+    } operation: {
+      let model = PlayolaSessionModel(allowsServerSwitching: true)
+      @Shared(.playolaAccount) var account
+
+      let launch = Task { await model.appLaunched() }
+      let pick = Task { await model.environmentPicked(.staging) }
+      await launch.value
+      await pick.value
+
+      expectNoDifference(requests.value, [MeRequest(environment: .staging, token: "S")])
+      expectNoDifference(
+        account, PlayolaAccount(environment: .staging, status: .signedIn(Self.user)))
+    }
+  }
 
   @Test func serverSwitchLoadsOnlyThatServersToken() async {
     let requests = LockIsolated<[MeRequest]>([])

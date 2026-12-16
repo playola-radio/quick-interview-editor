@@ -53,7 +53,9 @@ final class PlayolaSessionModel: ViewModel {
   func appLaunched() async {
     guard !didLaunch else { return }
     didLaunch = true
-    await trackUserLoad { await $0.restore() }
+    let environment = account.environment
+    let generation = generation
+    await trackUserLoad { await $0.restore(environment: environment, generation: generation) }
   }
 
   /// Loads the signed-in user if a launch or sign-in couldn't (Playola was unreachable). Joins
@@ -103,7 +105,7 @@ final class PlayolaSessionModel: ViewModel {
     guard deleted, isCurrent(environment, generation), case .signedIn = account.status else {
       return
     }
-    self.generation += 1
+    supersedeUserLoad()
     setStatus(.signedOut(.rejectedByPlayola))
   }
 
@@ -154,7 +156,7 @@ final class PlayolaSessionModel: ViewModel {
     guard case .signedIn = account.status, !signOutInProgress else { return }
     signOutInProgress = true
     defer { signOutInProgress = false }
-    generation += 1
+    supersedeUserLoad()
     let environment = account.environment
     let generation = generation
     do {
@@ -173,13 +175,14 @@ final class PlayolaSessionModel: ViewModel {
 
   func environmentPicked(_ environment: PlayolaEnvironment) async {
     guard allowsServerSwitching, environment != account.environment else { return }
-    generation += 1
+    supersedeUserLoad()
     abortBrowserSignIn()
     attempt = .idle
     signOutFailed = false
     $environmentSetting.withLock { $0 = environment }
     $account.withLock { $0 = PlayolaAccount(environment: environment, status: .restoring) }
-    await trackUserLoad { await $0.restore() }
+    let generation = generation
+    await trackUserLoad { await $0.restore(environment: environment, generation: generation) }
   }
 
   // MARK: - Private Helpers
@@ -194,9 +197,7 @@ final class PlayolaSessionModel: ViewModel {
     return result
   }
 
-  private func restore() async -> UserLoadResult {
-    let environment = account.environment
-    let generation = generation
+  private func restore(environment: PlayolaEnvironment, generation: Int) async -> UserLoadResult {
     let loaded: String?
     do {
       loaded = try await tokenStore.load(environment)
@@ -242,6 +243,13 @@ final class PlayolaSessionModel: ViewModel {
         "Couldn't load the Playola user: \(Self.typeName(of: error), privacy: .public)")
       return .failure(error)
     }
+  }
+
+  /// Ends the session's current attempt: bumps `generation` and cancels the user load in flight,
+  /// so a caller joined to it isn't left waiting on a request whose answer will be dropped.
+  private func supersedeUserLoad() {
+    generation += 1
+    userLoad?.cancel()
   }
 
   /// Cancelling the caller's `Task` doesn't end the browser session, so every abort

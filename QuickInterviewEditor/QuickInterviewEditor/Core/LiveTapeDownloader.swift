@@ -66,6 +66,7 @@ struct LiveTapeDownloader: Sendable {
       if let expected = received.expectedBytes, expected != received.receivedBytes {
         throw TapeDownloadError.incomplete(expected: expected, received: received.receivedBytes)
       }
+      try Task.checkCancellation()
       try Self.commit(part, to: destination)
       return destination
     } catch {
