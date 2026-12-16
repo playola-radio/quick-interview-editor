@@ -103,6 +103,9 @@ actor TapeIndexStore {
   static let projectsFolderName = "Playola Projects"
   static let untitledTapeName = "Untitled Sourcetape"
   private static let maximumStemLength = 120
+  /// macOS caps a file name at 255 bytes, counted in the decomposed UTF-8 form the file system
+  /// stores. This leaves room for a ` NNN` collision suffix and `.pie`.
+  private static let maximumStemBytes = 200
 
   /// The app's Application Support folder; audio paths in the index are relative to it.
   nonisolated let root: URL
@@ -213,9 +216,13 @@ actor TapeIndexStore {
   /// A tape name made safe as a single file name: no path separators or control characters, no
   /// leading dot (which would hide the file), trimmed, and never empty.
   static func managedFileStem(for tapeName: String) -> String {
-    let stem = sanitizedComponent(tapeName).drop { $0 == "." || $0.isWhitespace }
-      .prefix(maximumStemLength).trimmingCharacters(in: .whitespaces)
-    return stem.isEmpty ? untitledTapeName : stem
+    var stem = Substring(
+      sanitizedComponent(tapeName).drop { $0 == "." || $0.isWhitespace }.prefix(maximumStemLength))
+    while stem.decomposedStringWithCanonicalMapping.utf8.count > maximumStemBytes {
+      stem = stem.dropLast()
+    }
+    let trimmed = stem.trimmingCharacters(in: .whitespaces)
+    return trimmed.isEmpty ? untitledTapeName : trimmed
   }
 
   // MARK: Private helpers

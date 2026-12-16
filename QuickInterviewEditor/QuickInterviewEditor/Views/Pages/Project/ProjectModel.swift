@@ -499,6 +499,7 @@ final class ProjectModel: ViewModel {
       content: editor.documentState)
     if file?.source.originalFingerprint == newSource.originalFingerprint {
       newFile.masteringRun = file?.masteringRun
+      newFile.playolaLink = file?.playolaLink
     }
     let dropsRun = file?.masteringRun != nil && newFile.masteringRun == nil
     let replacedAudio = loadedAudio

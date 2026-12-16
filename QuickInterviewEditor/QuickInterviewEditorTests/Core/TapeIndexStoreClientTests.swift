@@ -208,6 +208,20 @@ struct TapeIndexStoreClientTests {
     expectNoDifference(url.lastPathComponent, String(repeating: "a", count: 120) + ".pie")
   }
 
+  @Test(arguments: ["界", "한"])
+  func aLongUnicodeNameFitsTheFileNameByteLimit(_ character: String) async throws {
+    let root = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let client = TapeIndexStoreClient.store(.live(root: root))
+    let url = try await client.managedPieURL(String(repeating: character, count: 120))
+    // Byte length as the file system stores it (decomposed UTF-8), with room for ` 999`.
+    let bytes = url.lastPathComponent.decomposedStringWithCanonicalMapping.utf8.count
+    #expect(bytes + 4 <= 255)
+    #expect(url.lastPathComponent.hasPrefix(character))
+    #expect(url.pathExtension == "pie")
+    try Data().write(to: url)
+  }
+
   @Test func managedNamesSkipPathsOnDiskInTheIndexAndReserved() async throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
