@@ -214,11 +214,14 @@ final class ProjectModel: ViewModel {
   var sourcetapeLink: PlayolaTapeLink? { pendingSourcetape ?? file?.playolaLink }
   var sourcetapeKey: TapeIndexKey? { sourcetapeLink?.key }
   var showsMarkFinished: Bool { sourcetapeLink != nil }
+  var isSourcetapeFinished: Bool {
+    guard let key = sourcetapeKey, let snapshot = sourcetapeBridge?.snapshot(key) else {
+      return false
+    }
+    return snapshot.tapeState == .finished
+  }
   var markFinishedButtonTitle: String {
-    guard let key = sourcetapeKey, let snapshot = sourcetapeBridge?.snapshot(key),
-      snapshot.tapeState == .finished
-    else { return markFinishedTitle }
-    return moveBackToActiveTitle
+    isSourcetapeFinished ? moveBackToActiveTitle : markFinishedTitle
   }
   var isMarkFinishedDisabled: Bool {
     guard let link = sourcetapeLink, let snapshot = sourcetapeBridge?.snapshot(link.key) else {
