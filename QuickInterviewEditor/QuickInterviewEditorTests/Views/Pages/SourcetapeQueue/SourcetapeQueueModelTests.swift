@@ -1714,4 +1714,136 @@ struct SourcetapeQueueModelTests {
     await session.appLaunched()
     return session
   }
+
+  // MARK: - Project window bridge
+
+  @Test func bridgeSnapshotIsUnavailableBeforeTheFirstLoadAndWhenSignedOut() async {
+    let harness = Harness()
+    harness.tokens.setValue([:])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: nil, tapeState: .unavailable, isUpdating: false))
+    }
+  }
+
+  @Test func bridgeSnapshotReadsActiveFinishedAndMissingTapes() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([
+      Harness.tape("a", status: .inProgress),
+      Harness.tape("b", status: .processingCompleted),
+    ])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .active, isUpdating: false))
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("b")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .finished, isUpdating: false))
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("z")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .unavailable, isUpdating: false))
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a", .staging)),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .unavailable, isUpdating: false))
+    }
+  }
+
+  @Test func bridgeSnapshotIsUpdatingWhileTheStatusUpdateRuns() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    let gate = QueueGate()
+    harness.statusGate.setValue(gate)
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let toggle = Task { await model.projectBridge.toggleFinished(Harness.key("a")) }
+      await gate.waitUntilStarted()
+      expectNoDifference(model.bridgeSnapshot(for: Harness.key("a")).isUpdating, true)
+
+      gate.open()
+      let outcome = await toggle.value
+      expectNoDifference(outcome, .updated)
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .finished, isUpdating: false))
+      expectNoDifference(model.finishedRows.map(\.id), ["a"])
+    }
+  }
+
+  @Test func bridgeToggleMovesAFinishedTapeBackToActive() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .processingCompleted)])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .updated)
+      expectNoDifference(harness.statusRequests.value.last?.status, .inProgress)
+      expectNoDifference(model.activeRows.map(\.id), ["a"])
+    }
+  }
+
+  @Test func bridgeToggleFailureLeavesTheQueueErrorAlone() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(URLError(.notConnectedToInternet))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .failed)
+      expectNoDifference(model.errorMessage, nil)
+      expectNoDifference(model.activeRows.map(\.id), ["a"])
+    }
+  }
+
+  @Test func bridgeToggleConflictReportsRemovedWithoutAQueueError() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(PlayolaAPIError.conflict)
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .removed)
+      await model.backgroundWorkFinished()
+      expectNoDifference(model.errorMessage, nil)
+    }
+  }
+
+  @Test func bridgeToggleOnATapeNotInTheListReportsRemoved() async {
+    let harness = Harness()
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .removed)
+      expectNoDifference(harness.statusRequests.value, [])
+    }
+  }
 }

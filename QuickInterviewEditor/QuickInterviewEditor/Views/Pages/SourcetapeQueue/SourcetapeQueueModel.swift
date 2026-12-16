@@ -415,12 +415,43 @@ final class SourcetapeQueueModel: ViewModel {
 
   /// Mark Finished on an active tape, Move Back to Active on a finished one.
   func markTapped(_ id: SourceTape.ID) async {
-    guard let tape = tapes[id: id] else { return }
-    let status: SourceTapeStatus =
-      tape.status == .processingCompleted ? .inProgress : .processingCompleted
-    guard await updateStatus(id, to: status) else { return }
-    if status == .processingCompleted, downloadStates[id] != nil, activeDownloads[id] == nil {
-      dropQueuedDownload(id)
+    await toggleFinished(id, reportsErrors: true)
+  }
+
+  /// How a sourcetape project window reads and toggles its tape. It never sets `errorMessage`:
+  /// the project window shows its own alert from the returned outcome.
+  var projectBridge: SourcetapeQueueBridge {
+    SourcetapeQueueBridge(
+      snapshot: { [weak self] key in
+        self?.bridgeSnapshot(for: key)
+          ?? SourcetapeQueueBridge.Snapshot(
+            environment: nil, tapeState: .unavailable, isUpdating: false)
+      },
+      toggleFinished: { [weak self] key in
+        await self?.projectToggledFinished(key) ?? .failed
+      })
+  }
+
+  func bridgeSnapshot(for key: TapeIndexKey) -> SourcetapeQueueBridge.Snapshot {
+    let environment = isSignedIn ? account.environment : nil
+    let id = key.sourceTapeId
+    guard isSignedIn, key.environment == account.environment, let tape = tapes[id: id] else {
+      return SourcetapeQueueBridge.Snapshot(
+        environment: environment, tapeState: .unavailable, isUpdating: false)
+    }
+    return SourcetapeQueueBridge.Snapshot(
+      environment: environment,
+      tapeState: tape.status == .processingCompleted ? .finished : .active,
+      isUpdating: pendingStatus[id] != nil)
+  }
+
+  func projectToggledFinished(_ key: TapeIndexKey) async -> SourcetapeQueueBridge.Outcome {
+    guard isSignedIn, key.environment == account.environment else { return .failed }
+    guard tapes[id: key.sourceTapeId] != nil else { return .removed }
+    switch await toggleFinished(key.sourceTapeId, reportsErrors: false) {
+    case .updated: return .updated
+    case .conflicted: return .removed
+    case .failed, .ignored: return .failed
     }
   }
 
@@ -835,22 +866,41 @@ final class SourcetapeQueueModel: ViewModel {
     await updateStatus(id, to: .inProgress)
   }
 
-  /// Ignored while the tape's previous status update is still in flight. `true` once Playola
-  /// confirmed the new status.
+  private enum StatusUpdate {
+    case updated, failed, conflicted, ignored
+  }
+
   @discardableResult
-  private func updateStatus(_ id: SourceTape.ID, to status: SourceTapeStatus) async -> Bool {
-    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return false }
+  private func toggleFinished(_ id: SourceTape.ID, reportsErrors: Bool) async -> StatusUpdate {
+    guard let tape = tapes[id: id] else { return .ignored }
+    let status: SourceTapeStatus =
+      tape.status == .processingCompleted ? .inProgress : .processingCompleted
+    let result = await updateStatus(id, to: status, reportsErrors: reportsErrors)
+    guard result == .updated else { return result }
+    if status == .processingCompleted, downloadStates[id] != nil, activeDownloads[id] == nil {
+      dropQueuedDownload(id)
+    }
+    return result
+  }
+
+  /// Ignored while the tape's previous status update is still in flight. With `reportsErrors`
+  /// off, a failure leaves `errorMessage` alone for the caller to report.
+  @discardableResult
+  private func updateStatus(
+    _ id: SourceTape.ID, to status: SourceTapeStatus, reportsErrors: Bool = true
+  ) async -> StatusUpdate {
+    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return .ignored }
     let environment = account.environment
     let generation = generation
     let previous = tape.status
     tapes[id: id]?.status = status
     pendingStatus[id] = status
     let token = try? await tokenStore.load(environment)
-    guard isCurrent(generation) else { return false }
+    guard isCurrent(generation) else { return .ignored }
     guard let token else {
       rollBackStatus(id, previous: previous)
-      errorMessage = Self.statusUpdateFailedMessage
-      return false
+      if reportsErrors { errorMessage = Self.statusUpdateFailedMessage }
+      return .failed
     }
     let result: Result<SourceTape, any Error>
     do {
@@ -859,23 +909,26 @@ final class SourcetapeQueueModel: ViewModel {
     } catch {
       result = .failure(error)
     }
-    guard isCurrent(generation) else { return false }
+    guard isCurrent(generation) else { return .ignored }
     switch result {
     case .success(let updated):
       pendingStatus[id] = nil
       if refreshTask != nil { settledStatus[id] = updated.status }
       merge(updated)
-      return true
+      return .updated
     case .failure(PlayolaAPIError.unauthorized):
       rollBackStatus(id, previous: previous)
       await session.handleUnauthorized(token: token, environment: environment)
+      return .failed
     case .failure(PlayolaAPIError.conflict):
-      await tapeConflicted(id, previous: previous, generation: generation)
+      await tapeConflicted(
+        id, previous: previous, generation: generation, reportsErrors: reportsErrors)
+      return .conflicted
     case .failure:
       rollBackStatus(id, previous: previous)
-      errorMessage = Self.statusUpdateFailedMessage
+      if reportsErrors { errorMessage = Self.statusUpdateFailedMessage }
+      return .failed
     }
-    return false
   }
 
   /// The PUT answers without the station or counts, so those stay from the list.
@@ -901,7 +954,7 @@ final class SourcetapeQueueModel: ViewModel {
   /// A 409: Playola rejected the tape. With a local `.pie` the row turns into a removed row;
   /// without one it drops with an error. Either way the list is re-fetched.
   private func tapeConflicted(
-    _ id: SourceTape.ID, previous: SourceTapeStatus, generation: Int
+    _ id: SourceTape.ID, previous: SourceTapeStatus, generation: Int, reportsErrors: Bool
   ) async {
     pendingStatus[id] = nil
     conflicted.insert(id)
@@ -913,7 +966,7 @@ final class SourcetapeQueueModel: ViewModel {
       let link = await tapeIndexStore.readPlayolaLink(pieURL)
       guard isCurrent(generation) else { return }
       removedTapes[id: id] = RemovedTape(id: id, lastKnown: lastKnown, link: link)
-    } else {
+    } else if reportsErrors {
       errorMessage = Self.removedOnPlayolaMessage
     }
     tapes.remove(id: id)
