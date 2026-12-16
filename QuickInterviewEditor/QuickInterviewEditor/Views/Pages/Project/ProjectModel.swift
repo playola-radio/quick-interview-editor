@@ -20,6 +20,7 @@ final class ProjectModel: ViewModel {
   @ObservationIgnored @Dependency(\.date) var date
   @ObservationIgnored @Dependency(\.suggestionRecovery) var suggestionRecovery
   @ObservationIgnored @Dependency(\.uuid) var uuid
+  @ObservationIgnored @Dependency(\.tapeIndexStore) var tapeIndexStore
 
   // MARK: - Initialization
   @ObservationIgnored private let sink: ProjectDocumentSink
@@ -62,7 +63,8 @@ final class ProjectModel: ViewModel {
     // swiftlint:disable:next inclusive_language
     masteringStaged: [String: StagedMasteringArtifact] = [:],
     // swiftlint:disable:next inclusive_language
-    masteringStagingError: String? = nil
+    masteringStagingError: String? = nil,
+    launchRequest: DocumentLaunchRequest? = nil
   ) {
     self.sink = sink
     self.file = file
@@ -75,6 +77,18 @@ final class ProjectModel: ViewModel {
     self.recoveryArchive = recoveryArchive
     self.recoveryInstanceID = recoveryInstanceID
     self.phase = file == nil ? .empty : .queued
+    self.savedLink = file?.playolaLink
+    if file == nil {
+      switch launchRequest {
+      case .sourcetape(let request):
+        pendingSourcetape = request.link
+        pendingLaunchAudio = request.audioURL
+      case .localAudio(let url):
+        pendingLaunchAudio = url
+      case nil:
+        break
+      }
+    }
     super.init()
   }
 
@@ -89,6 +103,17 @@ final class ProjectModel: ViewModel {
 
   // MARK: - Properties
   var phase: Phase
+  /// The sourcetape this window was opened for, until its first transcription stamps the link
+  /// into the project. Cleared when the user cancels or swaps in other audio, so a sourcetape
+  /// link is never stamped onto unrelated audio.
+  private(set) var pendingSourcetape: PlayolaTapeLink?
+  /// The project's saved sourcetape link, mirrored from `file` (which isn't observed).
+  private(set) var savedLink: PlayolaTapeLink?
+  /// The audio a launch request asked this window to import, until the import starts.
+  @ObservationIgnored private var pendingLaunchAudio: URL?
+  /// Bridges Mark Finished to the sourcetape queue; `nil` until the queue provides one.
+  var sourcetapeBridge: SourcetapeQueueBridge?
+  var presentedAlert: PlayolaAlert?
   // swiftlint:disable:next inclusive_language
   var masteringRun: MasteringRun? { file?.masteringRun }
 
@@ -178,7 +203,42 @@ final class ProjectModel: ViewModel {
   let missingPackageMessage =
     "This project has no saved location to load its audio from. Reopen it from its .pie file."
 
+  let markFinishedTitle = "Mark Finished"
+  let moveBackToActiveTitle = "Move Back to Active"
+  let markFinishedFailedTitle = "Couldn't Update Sourcetape"
+  let markFinishedFailedMessage =
+    "Couldn't update this sourcetape on Playola. Check your connection and try again."
+  let markFinishedRemovedMessage = "This sourcetape was removed on Playola."
+
   // MARK: - View Helpers
+  /// The sourcetape this window answers for: the pending launch first, then the saved link.
+  var sourcetapeLink: PlayolaTapeLink? { pendingSourcetape ?? savedLink }
+  var sourcetapeKey: TapeIndexKey? { sourcetapeLink?.key }
+  var showsMarkFinished: Bool { sourcetapeLink != nil }
+  var markFinishedButtonTitle: String {
+    guard let key = sourcetapeKey, let snapshot = sourcetapeBridge?.snapshot(key),
+      snapshot.tapeState == .finished
+    else { return markFinishedTitle }
+    return moveBackToActiveTitle
+  }
+  var isMarkFinishedDisabled: Bool {
+    guard let link = sourcetapeLink, let snapshot = sourcetapeBridge?.snapshot(link.key) else {
+      return true
+    }
+    guard snapshot.isSignedIn, snapshot.environment == link.environment, snapshot.hasLoaded,
+      !snapshot.isUpdating
+    else { return true }
+    switch snapshot.tapeState {
+    case .active, .finished: return false
+    case .removed, .unknown: return true
+    }
+  }
+  var isPresentingAlert: Bool { presentedAlert != nil }
+  var alertTitle: String { presentedAlert?.title ?? "" }
+  var alertMessage: String { presentedAlert?.message ?? "" }
+  let alertDismissLabel = "OK"
+  var showsSaveFailure: Bool { saveStatus.hasFailed }
+  let saveFailureSymbol = "exclamationmark.triangle.fill"
   var showsEmptyState: Bool { phase == .empty }
   var showsProgress: Bool {
     switch phase {
@@ -204,6 +264,7 @@ final class ProjectModel: ViewModel {
   /// `nil` until the import lands (`.loaded` is the first savable moment and where `file` is set),
   /// which — because it reads the observed `phase` — is also when the setter that applies it re-fires.
   var suggestedDocumentName: String? {
+    if let link = sourcetapeLink { return link.sourceTapeName }
     guard isLoaded, let name = file?.source.originalFileName else { return nil }
     let stem = (name as NSString).deletingPathExtension
     return stem.isEmpty ? nil : stem
@@ -269,6 +330,7 @@ final class ProjectModel: ViewModel {
 
   func filePicked(_ url: URL) {
     guard acceptsImport else { return }
+    pendingSourcetape = nil
     beginTranscription(of: .importedSource(url), policy: .useCache)
   }
 
@@ -284,6 +346,7 @@ final class ProjectModel: ViewModel {
   /// whether the drop was taken so the view can report it to the drag session.
   func fileDropped(_ urls: [URL]) -> Bool {
     guard acceptsImport, let url = urls.first(where: Self.isAudioFile) else { return false }
+    pendingSourcetape = nil
     beginTranscription(of: .importedSource(url), policy: .useCache)
     return true
   }
@@ -291,6 +354,7 @@ final class ProjectModel: ViewModel {
   /// Imports a source audio file and waits for the run to finish (the view-facing entry points
   /// above start the same run without waiting).
   func importAudioTapped(_ url: URL) async {
+    pendingSourcetape = nil
     await beginTranscription(of: .importedSource(url), policy: .useCache).value
   }
 
@@ -301,6 +365,7 @@ final class ProjectModel: ViewModel {
     // `beginTranscription`); only the cancelled flag changes.
     transcriptionTask?.cancel()
     stopTicking()
+    pendingSourcetape = nil
     phase = file == nil ? .empty : .failed("Transcription cancelled.")
   }
 
@@ -332,11 +397,35 @@ final class ProjectModel: ViewModel {
     return nil
   }
 
-  /// For a window opened from a decoded package: hydrates the audio and builds the editor.
-  func viewAppeared() async {
+  /// A window opened from a launch request imports its audio once model setup is complete (the
+  /// host re-calls this when setup finishes); a window opened from a decoded package hydrates the
+  /// audio, builds the editor, and keeps the tape index pointing at it.
+  func viewAppeared(isModelSetupComplete: Bool = true) async {
+    if phase == .empty, isModelSetupComplete, let audioURL = pendingLaunchAudio {
+      pendingLaunchAudio = nil
+      await beginTranscription(of: .importedSource(audioURL), policy: .useCache).value
+      return
+    }
     guard case .queued = phase, file != nil else { return }
     await hydrate()
+    await reconcileTapeIndex()
   }
+
+  func markFinishedTapped() async {
+    guard !isMarkFinishedDisabled, let key = sourcetapeKey, let sourcetapeBridge else { return }
+    switch await sourcetapeBridge.toggleFinished(key) {
+    case .updated:
+      break
+    case .failed:
+      presentedAlert = PlayolaAlert(
+        title: markFinishedFailedTitle, message: markFinishedFailedMessage)
+    case .removed:
+      presentedAlert = PlayolaAlert(
+        title: markFinishedFailedTitle, message: markFinishedRemovedMessage)
+    }
+  }
+
+  func alertDismissed() { presentedAlert = nil }
 
   /// The window is closing: stop any transcription and release the editor's playback, export,
   /// and session audio.
@@ -497,14 +586,13 @@ final class ProjectModel: ViewModel {
       schemaVersion: ProjectFile.currentSchemaVersion, source: newSource,
       engine: ProjectEngineInfo(engineFingerprint: engineFingerprint.current()),
       content: editor.documentState)
-    if file?.source.originalFingerprint == newSource.originalFingerprint {
-      newFile.masteringRun = file?.masteringRun
-      newFile.playolaLink = file?.playolaLink
-    }
+    carryOver(into: &newFile)
     let dropsRun = file?.masteringRun != nil && newFile.masteringRun == nil
     let replacedAudio = loadedAudio
     self.editor = editor
     file = newFile
+    savedLink = newFile.playolaLink
+    pendingSourcetape = nil
     loadedPlan = result.editPlan
     loadedAudio = .sessionFile(result.canonicalAudioURL)
     wireEditor(editor)
@@ -528,6 +616,71 @@ final class ProjectModel: ViewModel {
     // a missing file.
     if let replaced = replacedAudio?.sessionURL, replaced != result.canonicalAudioURL {
       retiredSessionAudio.append(replaced)
+    }
+    // A sourcetape project saves itself to the managed location the first time; a re-import of
+    // an already saved project keeps its file.
+    if let link = newFile.playolaLink, packageURL == nil {
+      await saveToManagedLocation(link)
+    }
+  }
+
+  /// A re-transcribe of the same source keeps its mastering run and tape link; a pending
+  /// sourcetape stamps its link onto the first import.
+  private func carryOver(into newFile: inout ProjectFile) {
+    if file?.source.originalFingerprint == newFile.source.originalFingerprint {
+      newFile.masteringRun = file?.masteringRun
+      newFile.playolaLink = file?.playolaLink
+    }
+    if let pendingSourcetape { newFile.playolaLink = pendingSourcetape }
+  }
+
+  /// Saves an untitled sourcetape project as `Playola Projects/<tape name>.pie` with no save
+  /// panel and records it in the tape index. A failed save keeps the editor open, shows
+  /// "Couldn't save", records nothing, and frees the reserved filename.
+  private func saveToManagedLocation(_ link: PlayolaTapeLink) async {
+    let url: URL
+    do {
+      url = try await tapeIndexStore.managedPieURL(link.sourceTapeName)
+    } catch {
+      AppLog.document.error(
+        "Couldn't pick a managed project path: \(error.localizedDescription, privacy: .public)")
+      saveStatus.markFailed()
+      return
+    }
+    do {
+      try await sink.saveToManagedURL(url)
+    } catch {
+      AppLog.document.error(
+        "Couldn't save the sourcetape project: \(error.localizedDescription, privacy: .public)")
+      saveStatus.markFailed()
+      await tapeIndexStore.releaseManagedPieURL(url)
+      return
+    }
+    await recordPiePath(link, url)
+  }
+
+  /// Opening a saved sourcetape project re-points the tape index only when its recorded `.pie`
+  /// is gone (moved while closed); a Finder-duplicated copy leaves the primary's path alone.
+  private func reconcileTapeIndex() async {
+    guard let link = savedLink, let packageURL else { return }
+    do {
+      let entry = try await tapeIndexStore.entry(link.key)
+      guard entry?.resolvedPieURL == nil else { return }
+    } catch {
+      AppLog.document.error(
+        "Couldn't read the tape index: \(error.localizedDescription, privacy: .public)")
+      return
+    }
+    await recordPiePath(link, packageURL)
+  }
+
+  private func recordPiePath(_ link: PlayolaTapeLink, _ url: URL) async {
+    do {
+      try await tapeIndexStore.recordPiePath(link.key, link.stationId, url)
+    } catch {
+      AppLog.document.error(
+        "Couldn't record the project in the tape index: \(error.localizedDescription, privacy: .public)"
+      )
     }
   }
 
@@ -596,6 +749,7 @@ final class ProjectModel: ViewModel {
   }
 
   func documentLocationObserved() async {
+    if let link = savedLink, let packageURL { await recordPiePath(link, packageURL) }
     await cancelSuggestionAttempt()
     await recoverSuggestions()
     synchronizeRecoveryEditor()
