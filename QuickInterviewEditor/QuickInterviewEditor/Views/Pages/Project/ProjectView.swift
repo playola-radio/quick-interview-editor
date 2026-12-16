@@ -151,10 +151,15 @@ extension ToolbarContent {
   /// Draws the item as plain title-bar content rather than on the shared glass capsule, matching
   /// the design's text indicator and bordered button.
   @ToolbarContentBuilder fileprivate func withoutSharedBackground() -> some ToolbarContent {
-    if #available(macOS 26, *) {
-      sharedBackgroundVisibility(.hidden)
-    } else {
+    // The API is in the macOS 26 SDK only; CI still builds with Xcode 16 (Swift 6.1).
+    #if compiler(>=6.2)
+      if #available(macOS 26, *) {
+        sharedBackgroundVisibility(.hidden)
+      } else {
+        self
+      }
+    #else
       self
-    }
+    #endif
   }
 }

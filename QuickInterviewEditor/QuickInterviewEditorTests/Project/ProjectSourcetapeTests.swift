@@ -137,6 +137,58 @@ struct ProjectSourcetapeTests {
     expectNoDifference(repicked, attempted)
   }
 
+  @Test func theEditorGoesLiveOnlyAfterTheManagedSaveTakesItsLocation() async throws {
+    let canonical = try temporaryCanonicalAudio(bytes: 64)
+    defer { try? FileManager.default.removeItem(at: canonical) }
+    @MainActor final class Probe {
+      weak var model: ProjectModel?
+      var phaseDuringSave: ProjectModel.Phase?
+    }
+    let probe = Probe()
+    var (sink, _) = ProjectDocumentSink.recorder()
+    sink.saveToManagedURL = { _ in probe.phaseDuringSave = probe.model?.phase }
+    let model = ProjectModel(file: nil, plan: nil, audio: nil, sink: sink, launchRequest: request)
+    probe.model = model
+    let store = TapeIndexStoreClient.inMemory()
+
+    await withDependencies {
+      completing(&$0, canonical: canonical)
+      $0.tapeIndexStore = store
+    } operation: {
+      await model.viewAppeared()
+    }
+
+    #expect(probe.phaseDuringSave != nil)
+    #expect(probe.phaseDuringSave != .loaded)
+    let saved = try #require(model.packageURL)
+    expectNoDifference(saved.lastPathComponent, "Wildflowers Interview.pie")
+    // The window reporting the same location afterwards is not a second move.
+    expectNoDifference(model.documentURLChanged(saved), false)
+    expectNoDifference(model.phase, .loaded)
+  }
+
+  @Test func aLaterAutosaveOfTheUntitledDocumentKeepsCouldntSave() async throws {
+    let canonical = try temporaryCanonicalAudio(bytes: 64)
+    defer { try? FileManager.default.removeItem(at: canonical) }
+    let (sink, record) = ProjectDocumentSink.recorder()
+    record.managedSaveError = CocoaError(.fileWriteOutOfSpace)
+    let model = ProjectModel(file: nil, plan: nil, audio: nil, sink: sink, launchRequest: request)
+
+    await withDependencies {
+      completing(&$0, canonical: canonical)
+      $0.tapeIndexStore = TapeIndexStoreClient.inMemory()
+    } operation: {
+      await model.viewAppeared()
+    }
+    // An edit, then an untitled autosave that only builds the package in memory.
+    model.saveStatus.markEdited(generation: 2)
+    model.saveStatus.markSaved(upToGeneration: 2)
+
+    expectNoDifference(model.saveStatusLabel, "Couldn't save")
+    expectNoDifference(model.showsSaveFailure, true)
+    expectNoDifference(model.isSaving, false)
+  }
+
   @Test func aFailedTranscriptionCreatesNoProjectAndRetryKeepsTheSourcetape() async throws {
     let canonical = try temporaryCanonicalAudio(bytes: 64)
     defer { try? FileManager.default.removeItem(at: canonical) }
@@ -312,6 +364,32 @@ struct ProjectSourcetapeTests {
     expectNoDifference(recorded, primary.standardizedFileURL.path)
   }
 
+  @Test func movingAnOpenDuplicatedCopyLeavesTheIndexOnThePrimary() async throws {
+    let (sink, _) = ProjectDocumentSink.recorder()
+    var file = Fixtures.projectFile()
+    file.playolaLink = link
+    let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let primary = folder.appending(component: "Tape.pie")
+    try Data().write(to: primary)
+    let store = TapeIndexStoreClient.inMemory()
+    try await store.recordPiePath(link.key, link.stationId, primary)
+    let model = ProjectModel(
+      file: file, plan: Fixtures.editPlan(), audio: .sessionFile(Fixtures.canonicalAudioURL),
+      packageURL: folder.appending(component: "Tape copy.pie"), sink: sink)
+
+    await withDependencies {
+      $0.tapeIndexStore = store
+    } operation: {
+      model.documentURLChanged(folder.appending(component: "Moved copy.pie"))
+      await model.documentLocationObserved()
+    }
+
+    let recorded = try await store.entry(link.key)?.entry.piePath
+    expectNoDifference(recorded, primary.standardizedFileURL.path)
+  }
+
   // MARK: - Naming
 
   @Test func theDocumentNameIsTheTapeNameBeforeAndAfterLoading() async throws {
@@ -328,12 +406,6 @@ struct ProjectSourcetapeTests {
     }
 
     expectNoDifference(model.suggestedDocumentName, "Wildflowers Interview")
-  }
-
-  @Test func aLocalProjectsNameIsUnchanged() {
-    let (sink, _) = ProjectDocumentSink.recorder()
-    let model = ProjectModel(file: nil, plan: nil, audio: nil, sink: sink)
-    expectNoDifference(model.suggestedDocumentName, nil)
   }
 
   // MARK: - Mark Finished
@@ -362,10 +434,10 @@ struct ProjectSourcetapeTests {
 
   @Test(
     arguments: [
-      ("removed", SourcetapeQueueBridge.Snapshot.fixture(tapeState: .removed)),
-      ("signed out", .fixture(isSignedIn: false, environment: nil)),
+      ("removed", SourcetapeQueueBridge.Snapshot.fixture(tapeState: .unavailable)),
+      ("signed out", .fixture(environment: nil)),
       ("other environment", .fixture(environment: .production)),
-      ("not loaded", .fixture(hasLoaded: false, tapeState: .unknown)),
+      ("not loaded", .fixture(hasLoaded: false, tapeState: .unavailable)),
       ("updating", .fixture(isUpdating: true)),
     ])
   func markFinishedIsDisabled(_ reason: String, _ snapshot: SourcetapeQueueBridge.Snapshot) {
@@ -457,11 +529,11 @@ struct ProjectSourcetapeTests {
 
 extension SourcetapeQueueBridge.Snapshot {
   static func fixture(
-    isSignedIn: Bool = true, environment: PlayolaEnvironment? = .staging, hasLoaded: Bool = true,
+    environment: PlayolaEnvironment? = .staging, hasLoaded: Bool = true,
     tapeState: SourcetapeQueueBridge.TapeState = .active, isUpdating: Bool = false
   ) -> Self {
     Self(
-      isSignedIn: isSignedIn, environment: environment, hasLoaded: hasLoaded,
+      environment: environment, hasLoaded: hasLoaded,
       tapeState: tapeState, isUpdating: isUpdating)
   }
 }

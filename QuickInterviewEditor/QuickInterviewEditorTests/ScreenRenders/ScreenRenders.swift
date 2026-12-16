@@ -53,12 +53,13 @@ struct ScreenRenders {
     } operation: {
       ProjectModel(
         file: file, plan: Fixtures.editPlan(), audio: .sessionFile(Fixtures.canonicalAudioURL),
+        packageURL: URL(fileURLWithPath: "/tmp/Playola Projects/Wildflowers Interview.pie"),
         sink: sink)
     }
     model.sourcetapeBridge = SourcetapeQueueBridge(
       snapshot: { _ in
         SourcetapeQueueBridge.Snapshot(
-          isSignedIn: true, environment: .staging, hasLoaded: true, tapeState: .active,
+          environment: .staging, hasLoaded: true, tapeState: .active,
           isUpdating: false)
       },
       toggleFinished: { _ in .updated })

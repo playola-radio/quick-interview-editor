@@ -26,11 +26,13 @@ final class SaveStatus {
   var isSaving: Bool { state == .saving }
   var hasFailed: Bool { state == .failed }
 
+  static let failedLabel = "Couldn't save"
+
   var label: String {
     switch state {
     case .saved: "Saved"
     case .saving: "Saving…"
-    case .failed: "Couldn't save"
+    case .failed: Self.failedLabel
     }
   }
 

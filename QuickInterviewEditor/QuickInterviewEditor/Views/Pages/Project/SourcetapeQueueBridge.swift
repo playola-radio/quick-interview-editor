@@ -8,13 +8,11 @@ struct SourcetapeQueueBridge {
   enum TapeState: Equatable, Sendable {
     case active
     case finished
-    case removed
-    /// The queue's list doesn't include the tape (yet).
-    case unknown
+    /// Removed on Playola, or not in the queue's list (yet).
+    case unavailable
   }
 
   struct Snapshot: Equatable, Sendable {
-    var isSignedIn: Bool
     /// The signed-in account's server, `nil` when signed out.
     var environment: PlayolaEnvironment?
     /// Whether the queue has completed a first load since sign-in.

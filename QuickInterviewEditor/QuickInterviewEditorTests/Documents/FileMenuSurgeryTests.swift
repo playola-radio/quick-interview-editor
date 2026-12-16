@@ -114,6 +114,27 @@ struct FileMenuSurgeryTests {
     expectNoDifference(document.actions, ["duplicate", "rename", "move"])
   }
 
+  /// A window with a document-modal sheet up (an off-screen test window can't attach a real one).
+  final class SheetedWindow: NSWindow {
+    override var attachedSheet: NSWindow? { NSWindow() }
+  }
+
+  @Test func aSheetOverALocalWindowDisablesTheGuardedItems() {
+    let window = SheetedWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: .titled,
+      backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let document = SpyDocument()
+    document.addWindowController(NSWindowController(window: window))
+    let forwarder = forwarder(window: window, isSourcetape: false)
+    let item = NSMenuItem(
+      title: "Duplicate", action: #selector(NSDocument.duplicate(_:)), keyEquivalent: "S")
+
+    #expect(!forwarder.validateMenuItem(item))
+    forwarder.duplicateDocument(nil)
+    expectNoDifference(document.actions, [])
+  }
+
   @Test func noDocumentWindowDisablesTheGuardedItems() {
     let forwarder = FileMenuForwarder()
     forwarder.activeWindow = { nil }

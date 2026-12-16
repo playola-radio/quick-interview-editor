@@ -51,8 +51,10 @@ struct ProjectHostView: View {
         launch.viewAppeared()
       }
       .onChange(of: fileURL) { _, url in
-        model.documentURLChanged(url)
+        let moved = model.documentURLChanged(url)
         suggestionSettings.projectUpdated(model)
+        // A managed save already took its new location itself.
+        guard moved else { return }
         Task { await model.documentLocationObserved() }
       }
       .onChange(of: model.saveStatus.isSaving) { _, _ in

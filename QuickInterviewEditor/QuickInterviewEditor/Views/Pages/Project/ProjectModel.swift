@@ -41,7 +41,7 @@ final class ProjectModel: ViewModel {
   @ObservationIgnored private var lastRun: (input: TranscriptionInput, policy: CachePolicy)?
   /// Where the opened package lives on disk; hydration reads `audio/canonical.aiff` from it.
   /// `nil` for an untitled window.
-  @ObservationIgnored private(set) var packageURL: URL?
+  private(set) var packageURL: URL?
   @ObservationIgnored private var recoveryArchive: Data?
   @ObservationIgnored private let recoveryInstanceID: UUID
   @ObservationIgnored private var recoveryGeneration = 0
@@ -77,7 +77,6 @@ final class ProjectModel: ViewModel {
     self.recoveryArchive = recoveryArchive
     self.recoveryInstanceID = recoveryInstanceID
     self.phase = file == nil ? .empty : .queued
-    self.savedLink = file?.playolaLink
     if file == nil {
       switch launchRequest {
       case .sourcetape(let request):
@@ -107,8 +106,6 @@ final class ProjectModel: ViewModel {
   /// into the project. Cleared when the user cancels or swaps in other audio, so a sourcetape
   /// link is never stamped onto unrelated audio.
   private(set) var pendingSourcetape: PlayolaTapeLink?
-  /// The project's saved sourcetape link, mirrored from `file` (which isn't observed).
-  private(set) var savedLink: PlayolaTapeLink?
   /// The audio a launch request asked this window to import, until the import starts.
   @ObservationIgnored private var pendingLaunchAudio: URL?
   /// Bridges Mark Finished to the sourcetape queue; `nil` until the queue provides one.
@@ -212,7 +209,7 @@ final class ProjectModel: ViewModel {
 
   // MARK: - View Helpers
   /// The sourcetape this window answers for: the pending launch first, then the saved link.
-  var sourcetapeLink: PlayolaTapeLink? { pendingSourcetape ?? savedLink }
+  var sourcetapeLink: PlayolaTapeLink? { pendingSourcetape ?? file?.playolaLink }
   var sourcetapeKey: TapeIndexKey? { sourcetapeLink?.key }
   var showsMarkFinished: Bool { sourcetapeLink != nil }
   var markFinishedButtonTitle: String {
@@ -225,19 +222,21 @@ final class ProjectModel: ViewModel {
     guard let link = sourcetapeLink, let snapshot = sourcetapeBridge?.snapshot(link.key) else {
       return true
     }
-    guard snapshot.isSignedIn, snapshot.environment == link.environment, snapshot.hasLoaded,
-      !snapshot.isUpdating
+    // Signed out, the snapshot has no environment, so it never matches the link's.
+    guard snapshot.environment == link.environment, snapshot.hasLoaded, !snapshot.isUpdating
     else { return true }
-    switch snapshot.tapeState {
-    case .active, .finished: return false
-    case .removed, .unknown: return true
-    }
+    return snapshot.tapeState == .unavailable
   }
   var isPresentingAlert: Bool { presentedAlert != nil }
   var alertTitle: String { presentedAlert?.title ?? "" }
   var alertMessage: String { presentedAlert?.message ?? "" }
   let alertDismissLabel = "OK"
-  var showsSaveFailure: Bool { saveStatus.hasFailed }
+  /// A loaded sourcetape project with no file never reached its managed location; an autosave of
+  /// the untitled document only builds it in memory, so it can't clear "Couldn't save".
+  private var managedSaveFailed: Bool {
+    phase == .loaded && sourcetapeLink != nil && packageURL == nil
+  }
+  var showsSaveFailure: Bool { saveStatus.hasFailed || managedSaveFailed }
   let saveFailureSymbol = "exclamationmark.triangle.fill"
   var showsEmptyState: Bool { phase == .empty }
   var showsProgress: Bool {
@@ -249,8 +248,8 @@ final class ProjectModel: ViewModel {
   var showsEditor: Bool { phase == .loaded }
   /// The autosave indicator only reads once there is a loaded project to save.
   var showsSaveStatus: Bool { phase == .loaded }
-  var saveStatusLabel: String { saveStatus.label }
-  var isSaving: Bool { saveStatus.isSaving }
+  var saveStatusLabel: String { managedSaveFailed ? SaveStatus.failedLabel : saveStatus.label }
+  var isSaving: Bool { !managedSaveFailed && saveStatus.isSaving }
   var showsError: Bool { errorMessage != nil }
   /// Only a run started in this window can be cancelled; hydrating an opened package can't.
   var showsCancel: Bool {
@@ -591,7 +590,6 @@ final class ProjectModel: ViewModel {
     let replacedAudio = loadedAudio
     self.editor = editor
     file = newFile
-    savedLink = newFile.playolaLink
     pendingSourcetape = nil
     loadedPlan = result.editPlan
     loadedAudio = .sessionFile(result.canonicalAudioURL)
@@ -609,6 +607,12 @@ final class ProjectModel: ViewModel {
     await recoverSuggestions()
     synchronizeRecoveryEditor()
     guard !Task.isCancelled else { return }
+    // A sourcetape project saves itself to the managed location the first time (a re-import of
+    // an already saved project keeps its file) — before the editor goes live, so no edit or
+    // automatic cut-suggestion run can land mid-save or be stopped by the move to the new file.
+    if let link = newFile.playolaLink, packageURL == nil {
+      await saveToManagedLocation(link)
+    }
     phase = .loaded
     // The document no longer references the previous session audio (spec A5: re-transcribe
     // replaces plan + audio in one commit), but a save already snapshotted may. Retire it —
@@ -616,11 +620,6 @@ final class ProjectModel: ViewModel {
     // a missing file.
     if let replaced = replacedAudio?.sessionURL, replaced != result.canonicalAudioURL {
       retiredSessionAudio.append(replaced)
-    }
-    // A sourcetape project saves itself to the managed location the first time; a re-import of
-    // an already saved project keeps its file.
-    if let link = newFile.playolaLink, packageURL == nil {
-      await saveToManagedLocation(link)
     }
   }
 
@@ -656,13 +655,15 @@ final class ProjectModel: ViewModel {
       await tapeIndexStore.releaseManagedPieURL(url)
       return
     }
-    await recordPiePath(link, url)
+    // Take the new location now rather than when the window reports it, so the editor never
+    // goes live while suggestions are still moving to the saved file.
+    if documentURLChanged(url) { await documentLocationObserved() }
   }
 
-  /// Opening a saved sourcetape project re-points the tape index only when its recorded `.pie`
-  /// is gone (moved while closed); a Finder-duplicated copy leaves the primary's path alone.
+  /// Opening or moving a saved sourcetape project re-points the tape index only when its recorded
+  /// `.pie` is gone (moved); a Finder-duplicated copy leaves the primary's path alone.
   private func reconcileTapeIndex() async {
-    guard let link = savedLink, let packageURL else { return }
+    guard let link = file?.playolaLink, let packageURL else { return }
     do {
       let entry = try await tapeIndexStore.entry(link.key)
       guard entry?.resolvedPieURL == nil else { return }
@@ -739,17 +740,20 @@ final class ProjectModel: ViewModel {
     phase = .loaded
   }
 
-  func documentURLChanged(_ url: URL?) {
-    guard packageURL?.standardizedFileURL != url?.standardizedFileURL else { return }
+  /// Returns whether the location changed, so the caller knows to run `documentLocationObserved`.
+  @discardableResult
+  func documentURLChanged(_ url: URL?) -> Bool {
+    guard packageURL?.standardizedFileURL != url?.standardizedFileURL else { return false }
     recoveryGeneration += 1
     recoveryActionsBlocked = true
     editor?.cutSuggestions.recoveryBlocksSuggestions = true
     invalidateSuggestionAttempt()
     packageURL = url?.standardizedFileURL
+    return true
   }
 
   func documentLocationObserved() async {
-    if let link = savedLink, let packageURL { await recordPiePath(link, packageURL) }
+    await reconcileTapeIndex()
     await cancelSuggestionAttempt()
     await recoverSuggestions()
     synchronizeRecoveryEditor()

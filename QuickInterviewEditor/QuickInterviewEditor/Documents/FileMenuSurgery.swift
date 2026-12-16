@@ -56,10 +56,7 @@ final class FileMenuForwarder: NSObject, NSMenuItemValidation {
   }
 
   func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-    guard let window = activeWindow(), !isSourcetapeWindow(window),
-      let document = Self.document(of: window)
-    else { return false }
-    return document.validateMenuItem(menuItem)
+    forwardedDocument()?.validateMenuItem(menuItem) ?? false
   }
 
   @objc func duplicateDocument(_ sender: Any?) {
@@ -74,12 +71,11 @@ final class FileMenuForwarder: NSObject, NSMenuItemValidation {
     forwardedDocument()?.move(sender)
   }
 
+  /// The local-project document to act on; `nil` for a sourcetape window, or while a sheet is
+  /// up (the explicit target bypasses AppKit's own disabling of a window behind a sheet).
   private func forwardedDocument() -> NSDocument? {
-    guard let window = activeWindow(), !isSourcetapeWindow(window) else { return nil }
-    return Self.document(of: window)
-  }
-
-  private static func document(of window: NSWindow) -> NSDocument? {
-    window.windowController?.document as? NSDocument
+    guard let window = activeWindow(), !isSourcetapeWindow(window), window.attachedSheet == nil
+    else { return nil }
+    return window.windowController?.document as? NSDocument
   }
 }
