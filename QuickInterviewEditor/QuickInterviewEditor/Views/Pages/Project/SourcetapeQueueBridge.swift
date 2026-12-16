@@ -24,6 +24,9 @@ struct SourcetapeQueueBridge {
     case updated
     case failed
     case removed
+    /// The session ended (Playola rejected it, or the user signed out or switched servers); the
+    /// sign-out state is the report, so the project window shows no alert.
+    case signedOut
   }
 
   var snapshot: @MainActor (TapeIndexKey) -> Snapshot

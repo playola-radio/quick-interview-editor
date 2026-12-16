@@ -910,7 +910,7 @@ final class SourcetapeQueueModel: ViewModel {
     tapes[id: id]?.status = status
     pendingStatus[id] = status
     let token = try? await tokenStore.load(environment)
-    guard isCurrent(generation) else { return .failed }
+    guard isCurrent(generation) else { return .signedOut }
     guard let token else {
       rollBackStatus(id, previous: previous)
       if reportsErrors { errorMessage = Self.statusUpdateFailedMessage }
@@ -923,7 +923,7 @@ final class SourcetapeQueueModel: ViewModel {
     } catch {
       result = .failure(error)
     }
-    guard isCurrent(generation) else { return .failed }
+    guard isCurrent(generation) else { return .signedOut }
     let request = StatusRequest(
       id: id, previous: previous, token: token, environment: environment,
       generation: generation, reportsErrors: reportsErrors)
@@ -954,7 +954,7 @@ final class SourcetapeQueueModel: ViewModel {
     case .failure(PlayolaAPIError.unauthorized):
       rollBackStatus(id, previous: previous)
       await session.handleUnauthorized(token: request.token, environment: request.environment)
-      return .failed
+      return .signedOut
     case .failure(PlayolaAPIError.conflict):
       await tapeConflicted(
         id, previous: previous, generation: request.generation, reportsErrors: reportsErrors)

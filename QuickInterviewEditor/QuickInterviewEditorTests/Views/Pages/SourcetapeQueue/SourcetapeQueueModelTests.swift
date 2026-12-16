@@ -1833,6 +1833,22 @@ struct SourcetapeQueueModelTests {
     }
   }
 
+  @Test func bridgeToggleRejectedByPlayolaSignsOutAndReportsSignedOut() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(PlayolaAPIError.unauthorized)
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .signedOut)
+      expectNoDifference(model.screen, .signIn)
+      expectNoDifference(model.errorMessage, nil)
+    }
+  }
+
   @Test func bridgeToggleConflictReportsRemovedWithoutAQueueError() async {
     let harness = Harness()
     harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])

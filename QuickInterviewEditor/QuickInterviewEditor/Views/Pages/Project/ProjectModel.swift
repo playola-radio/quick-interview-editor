@@ -418,7 +418,7 @@ final class ProjectModel: ViewModel {
   func markFinishedTapped() async {
     guard !isMarkFinishedDisabled, let key = sourcetapeKey, let sourcetapeBridge else { return }
     switch await sourcetapeBridge.toggleFinished(key) {
-    case .updated:
+    case .updated, .signedOut:
       break
     case .failed:
       presentedAlert = PlayolaAlert(
