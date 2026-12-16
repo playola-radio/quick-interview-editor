@@ -93,6 +93,22 @@ struct LiveTapeDownloaderTests {
     expectNoDifference(try stagingFiles(), [])
   }
 
+  @Test func shortBodyLeavesThePriorAudioIntact() async throws {
+    try FileManager.default.createDirectory(
+      at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("old".utf8).write(to: destination)
+    StubURLProtocol.register(
+      route,
+      reply: .init(status: 200, headers: ["Content-Length": "10"], chunks: [Data("new".utf8)]))
+
+    await #expect(throws: TapeDownloadError.incomplete(expected: 10, received: 3)) {
+      try await downloader.run(from: source, to: destination) { _ in }
+    }
+
+    expectNoDifference(try String(contentsOf: destination, encoding: .utf8), "old")
+    expectNoDifference(try stagingFiles(), [])
+  }
+
   @Test func serverErrorLeavesThePriorAudioIntact() async throws {
     try FileManager.default.createDirectory(
       at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)

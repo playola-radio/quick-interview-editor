@@ -56,6 +56,7 @@ struct LiveTapeDownloader: Sendable {
       }
       handle = try FileHandle(forWritingTo: part)
     } catch {
+      Self.removeIfPresent(part)
       throw TapeDownloadError.couldNotStore(reason: Self.describe(error))
     }
 
