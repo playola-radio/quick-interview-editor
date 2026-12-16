@@ -16,4 +16,7 @@ struct ProjectDocumentSink: Sendable {
     @MainActor @Sendable (ProjectFile, [String: StagedMasteringArtifact]) -> Void =
       { _, _ in }
   var registerChange: @MainActor @Sendable () -> Void
+  /// Saves the untitled project into the managed Playola Projects location (a programmatic
+  /// Save As). Throws when the window isn't ready or the disk write fails.
+  var saveToManagedURL: @MainActor @Sendable (URL) async throws -> Void = { _ in }
 }

@@ -13,6 +13,9 @@ final class ProjectDocumentSinkRecorder {
   }
   private(set) var commits: [Commit] = []
   private(set) var registerChangeCount = 0
+  private(set) var managedSaves: [URL] = []
+  /// When set, every managed save throws this error (after being recorded).
+  var managedSaveError: (any Error)?
   private(set) var recoveries: [(file: ProjectFile, archive: Data?)] = []
   // swiftlint:disable:next inclusive_language
   private(set) var masteringCommits:
@@ -32,6 +35,10 @@ final class ProjectDocumentSinkRecorder {
   ) {
     commits.append(Commit(file: file, plan: plan, audio: audio))
   }
+  fileprivate func recordManagedSave(_ url: URL) throws {
+    managedSaves.append(url)
+    if let managedSaveError { throw managedSaveError }
+  }
   fileprivate func recordRegisterChange() {
     registerChangeCount += 1
   }
@@ -47,7 +54,8 @@ extension ProjectDocumentSink {
       commit: { file, plan, audio in record.recordCommit(file, plan, audio) },
       commitRecovery: { file, archive in record.recordRecovery(file, archive) },
       commitMastering: { file, staged in record.recordMastering(file, staged) },
-      registerChange: { record.recordRegisterChange() }
+      registerChange: { record.recordRegisterChange() },
+      saveToManagedURL: { url in try record.recordManagedSave(url) }
     )
     return (sink, record)
   }

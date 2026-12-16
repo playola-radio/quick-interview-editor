@@ -156,6 +156,7 @@
 		60AD38B45E13054BB5344FBD /* EditorKeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DD0FAE781DD1D7E71822C90 /* EditorKeyMonitor.swift */; };
 		611A825F11268B903EB62F3E /* EditUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDB31966184E3FC4F8EE919E /* EditUndoCommands.swift */; };
 		617D191AC89682F12C41056D /* EditorRulerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315D771B08DB54A194A7C0AD /* EditorRulerTests.swift */; };
+		62096E0133FDB9F4CBFB966C /* ProjectDocumentSaveReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92ACECEDD27F94C9B5471D85 /* ProjectDocumentSaveReportingTests.swift */; };
 		62753598551318AB6B5BBD47 /* SuggestionRecoveryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F211A9C1B2F7F42CC973CFC /* SuggestionRecoveryStore.swift */; };
 		629A14C40D415321C55E023D /* ProjectFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7160C62ED5D7BB0E5E6FDB26 /* ProjectFileTests.swift */; };
 		62E73C3E02605A22C6A96C7A /* EditorRemovalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4B9F806A62832D6C46F012C /* EditorRemovalTests.swift */; };
@@ -673,6 +674,7 @@
 		9167FDCEFF586593E2BBCDD7 /* AudioOutputClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioOutputClient.swift; sourceTree = "<group>"; };
 		9220B5BD3835A038A74C6DA0 /* TimelineRemoval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineRemoval.swift; sourceTree = "<group>"; };
 		9292330A4D6177E5B2257B12 /* TapeIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapeIndex.swift; sourceTree = "<group>"; };
+		92ACECEDD27F94C9B5471D85 /* ProjectDocumentSaveReportingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDocumentSaveReportingTests.swift; sourceTree = "<group>"; };
 		95382404FCCBB47459BDF4D3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		953D5EF9FF5DF3798ECC584D /* SuggestionReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionReviewTests.swift; sourceTree = "<group>"; };
 		95FC2EE6B21FC4B11B6DE011 /* MasteringPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MasteringPageTests.swift; sourceTree = "<group>"; };
@@ -1088,6 +1090,7 @@
 			isa = PBXGroup;
 			children = (
 				54FC057D508AFDE08B9DC9A0 /* DocumentDefaultNameTests.swift */,
+				92ACECEDD27F94C9B5471D85 /* ProjectDocumentSaveReportingTests.swift */,
 				E5704D7A03113810F3D6BA59 /* ProjectDocumentTests.swift */,
 				7082BA3F6AEAD839DB053E3B /* SaveMenuSurgeryTests.swift */,
 			);
@@ -1705,7 +1708,7 @@
 			path = EditSlice;
 			sourceTree = "<group>";
 		};
-		"TEMP_0945E0A6-5743-4217-8974-387D3987AADF" /* Fixtures */ = {
+		"TEMP_C4EA118E-BA5F-4BFE-B5C4-1E169B166CC1" /* Fixtures */ = {
 			isa = PBXGroup;
 			children = (
 			);
@@ -2187,6 +2190,7 @@
 				D55B4364FBBAE514778275F4 /* PlayolaSessionModelTests.swift in Sources */,
 				CEB14B97E9538649D7EE98B8 /* PlayolaSettingsModelTests.swift in Sources */,
 				B87140E65397BC75C6D34AC3 /* PlayolaTokenStoreTests.swift in Sources */,
+				62096E0133FDB9F4CBFB966C /* ProjectDocumentSaveReportingTests.swift in Sources */,
 				0E9FC4FAAA0235C0157FDA9A /* ProjectDocumentSinkRecorder.swift in Sources */,
 				AD7D57B5B5CE761EFD77C924 /* ProjectDocumentTests.swift in Sources */,
 				629A14C40D415321C55E023D /* ProjectFileTests.swift in Sources */,
