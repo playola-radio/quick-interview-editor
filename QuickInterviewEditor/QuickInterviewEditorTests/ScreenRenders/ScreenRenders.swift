@@ -168,6 +168,39 @@ struct ScreenRenders {
     }
   }
 
+  /// The removed row after a relaunch: Playola no longer lists the tape, so its details come
+  /// from the project's saved link alone.
+  @Test func queueTapeRemovedAfterRelaunch() async throws {
+    let harness = Harness()
+    let removed = SourcetapeFixtures.robertEarlKeen
+    let active = populatedActive.filter { $0.id != SourcetapeFixtures.shakeyGraves.id }
+    let entries =
+      try Self.localEntries(harness, ids: Set(active.map(\.id)))
+      + [try harness.localTape(removed.id, pie: true)]
+    harness.playolaLinks.setValue([
+      harness.pieURL(removed.id).path: PlayolaTapeLink(
+        environment: .production, stationId: removed.stationId, sourceTapeId: removed.id,
+        stationName: removed.station?.name ?? "", sourceTapeName: removed.name,
+        durationMS: removed.durationMS, createdAt: removed.createdAt)
+    ])
+    try await withQueue(harness, active: active, entries: entries) { model in
+      model.finishedSectionToggled()
+      model.rowTapped(SourcetapeFixtures.wildflowers.id)
+      try await renderQueue(model, named: "queue--tape-removed-after-relaunch")
+    }
+  }
+
+  @Test func queueFirstCheckFails() async throws {
+    let harness = Harness()
+    harness.listError.setValue(URLError(.notConnectedToInternet))
+    try await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      try await renderQueue(model, named: "queue--first-check-fails")
+    }
+  }
+
   @Test func menusFileWindowContext() async throws {
     let harness = Harness()
     try await withQueue(harness, active: populatedActive) { queue in
