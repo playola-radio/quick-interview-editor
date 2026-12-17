@@ -7,30 +7,31 @@ var isRunningUnitTests: Bool {
     || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 }
 
-/// Drops the plain File ▸ Save (⌘S) command `DocumentGroup` installs, which deadlocks the main
+/// Hides the plain File ▸ Save (⌘S) command `DocumentGroup` installs, which deadlocks the main
 /// thread against autosave-in-place (see `SaveMenuSurgery`). Autosave already persists everything.
 ///
 /// SwiftUI owns the menu and can (re)install the Save item after launch — a new document window, a
 /// command-group rebuild — so removing it once is not enough: if it comes back the hang comes back.
-/// We prune the current menu at launch and then keep pruning for the app's lifetime by observing
-/// `NSMenu.didAddItemNotification`, so any Save item is gone before ⌘S can ever reach it.
+/// We hide it in the current menu at launch and then keep hiding it for the app's lifetime by
+/// observing `NSMenu.didAddItemNotification`, so any Save item is hidden before ⌘S can reach it.
 final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
-    // The global menu observer below strips Save from *any* menu that gains one, which in the unit
+    // The global menu observer below hides Save in *any* menu that gains one, which in the unit
     // test host would tear down the hand-built menus `SaveMenuSurgeryTests` asserts against. Menu
     // surgery is real-app behavior; the test host has no business running it.
     guard !isRunningUnitTests else { return }
-    NotificationCenter.default.addObserver(
-      self,
-      selector: #selector(menuDidAddItem(_:)),
-      name: NSMenu.didAddItemNotification,
-      object: nil)
-    removePlainSave()
+    // SwiftUI re-shows an existing Save item when it rebuilds the File menu in place, which
+    // posts didChangeItem rather than didAddItem.
+    for name in [NSMenu.didAddItemNotification, NSMenu.didChangeItemNotification] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(menuDidChange(_:)), name: name, object: nil)
+    }
+    hidePlainSave()
   }
 
-  @objc private func menuDidAddItem(_ note: Notification) {
+  @objc private func menuDidChange(_ note: Notification) {
     guard let menu = note.object as? NSMenu else { return }
-    SaveMenuSurgery.removePlainSave(from: menu)
+    SaveMenuSurgery.hidePlainSave(in: menu)
     nonisolated(unsafe) let added = menu
     MainActor.assumeIsolated { _ = FileMenuSurgery.retarget(added) }
   }
@@ -50,13 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return !opened
   }
 
-  private func removePlainSave() {
+  private func hidePlainSave() {
     // `NSApplicationDelegate` callbacks are nonisolated on the CI SDK (Xcode 16.4), but `NSApp` and
     // `mainMenu` are main-actor-isolated; these callbacks and the menu notification always fire on
     // the main thread, so assert that rather than let strict concurrency reject the build.
     MainActor.assumeIsolated {
       guard let menu = NSApp.mainMenu else { return }
-      SaveMenuSurgery.removePlainSave(from: menu)
+      SaveMenuSurgery.hidePlainSave(in: menu)
       FileMenuSurgery.retarget(menu)
     }
   }

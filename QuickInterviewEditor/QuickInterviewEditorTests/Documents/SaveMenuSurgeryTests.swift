@@ -4,7 +4,7 @@ import Testing
 
 @testable import PlayolaInterviewEditor
 
-/// `SaveMenuSurgery` removes the plain File ▸ Save (⌘S) command `DocumentGroup` installs, because
+/// `SaveMenuSurgery` hides the plain File ▸ Save (⌘S) command `DocumentGroup` installs, because
 /// pressing it deadlocks the main thread against autosave-in-place (HANG REPORT 2026-09-09). These
 /// exercise the pure menu edit against a hand-built File menu — no live `NSDocument`/`NSWindow` —
 /// mirroring `DocumentWindowBridgeTests`.
@@ -30,20 +30,27 @@ struct SaveMenuSurgeryTests {
     return menu
   }
 
-  private func hasSave(_ menu: NSMenu) -> Bool {
-    menu.items.contains { $0.action == #selector(NSDocument.save(_:)) }
+  private func visibleTitles(_ menu: NSMenu) -> [String] {
+    menu.items.filter { !$0.isHidden }.map(\.title)
   }
 
-  @Test func removesOnlyPlainSaveKeepingDuplicateSaveAsRevertClose() {
+  @Test func hidesOnlyPlainSave() {
     let file = fileMenu()
 
-    expectNoDifference(SaveMenuSurgery.removePlainSave(from: file), 1)
+    expectNoDifference(SaveMenuSurgery.hidePlainSave(in: file), 1)
 
-    #expect(!hasSave(file))
-    #expect(file.items.contains { $0.action == #selector(NSDocument.duplicate(_:)) })
-    #expect(file.items.contains { $0.action == #selector(NSDocument.saveAs(_:)) })
-    #expect(file.items.contains { $0.action == #selector(NSDocument.revertToSaved(_:)) })
-    #expect(file.items.contains { $0.action == #selector(NSWindow.performClose(_:)) })
+    expectNoDifference(visibleTitles(file), ["Close", "Duplicate", "Save As…", "Revert to Saved"])
+  }
+
+  /// SwiftUI owns the File menu and rebuilds it by position when the front window changes scene
+  /// (Sourcetapes ↔ project). Removing Save shifted every later item and SwiftUI dropped Save As…
+  /// through Revert and the commands after them (QA F7), so the item count must not change.
+  @Test func keepsEveryItemInTheMenu() {
+    let file = fileMenu()
+
+    SaveMenuSurgery.hidePlainSave(in: file)
+
+    expectNoDifference(file.items.count, 5)
   }
 
   @Test func recursesIntoSubmenusSoTheMainMenuTreeIsCovered() {
@@ -52,14 +59,15 @@ struct SaveMenuSurgeryTests {
     fileItem.submenu = fileMenu()
     main.addItem(fileItem)
 
-    expectNoDifference(SaveMenuSurgery.removePlainSave(from: main), 1)
-    #expect(!hasSave(fileItem.submenu!))
+    expectNoDifference(SaveMenuSurgery.hidePlainSave(in: main), 1)
+    expectNoDifference(
+      visibleTitles(fileItem.submenu!), ["Close", "Duplicate", "Save As…", "Revert to Saved"])
   }
 
   @Test func isIdempotent() {
     let file = fileMenu()
-    expectNoDifference(SaveMenuSurgery.removePlainSave(from: file), 1)
-    expectNoDifference(SaveMenuSurgery.removePlainSave(from: file), 0)
+    expectNoDifference(SaveMenuSurgery.hidePlainSave(in: file), 1)
+    expectNoDifference(SaveMenuSurgery.hidePlainSave(in: file), 0)
   }
 
   /// The whole fix rides on matching AppKit's plain-Save action. If `NSDocument.save(_:)` ever
