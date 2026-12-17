@@ -31,7 +31,7 @@ struct PlaybackLatencySettingsView: View {
       }
     }
     .padding()
-    .frame(width: 460)
+    .frame(width: SettingsLayout.tabWidth)
     .onAppear { model.viewAppeared() }
   }
 }
