@@ -872,9 +872,7 @@ struct SourcetapeQueueModelTests {
       expectNoDifference(model.screen, .list)
       expectNoDifference(model.banner?.kind, .offline)
       expectNoDifference(
-        model.banner?.message,
-        "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute."
-      )
+        model.banner?.message, "Couldn't reach Playola. Trying again in 1 minute.")
       expectNoDifference(model.banner?.buttonTitle, "Try Again")
       expectNoDifference(model.headerSubtitle, "Not checked yet")
       expectNoDifference(model.activeRows, [])
@@ -906,6 +904,10 @@ struct SourcetapeQueueModelTests {
 
       expectNoDifference(model.headerSubtitle, "Last checked today at 9:14 AM")
       expectNoDifference(model.banner?.kind, .offline)
+      expectNoDifference(
+        model.banner?.message,
+        "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute."
+      )
       expectNoDifference(
         model.activeRows,
         [

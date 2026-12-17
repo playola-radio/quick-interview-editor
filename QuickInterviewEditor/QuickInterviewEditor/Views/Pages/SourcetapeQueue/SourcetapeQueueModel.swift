@@ -222,8 +222,9 @@ final class SourcetapeQueueModel: ViewModel {
     if fetchFailed {
       return Banner(
         kind: .offline,
-        message:
-          "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute.",
+        message: hasFetched
+          ? "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute."
+          : "Couldn't reach Playola. Trying again in 1 minute.",
         buttonTitle: "Try Again")
     }
     if let lowDiskFreeBytes {
