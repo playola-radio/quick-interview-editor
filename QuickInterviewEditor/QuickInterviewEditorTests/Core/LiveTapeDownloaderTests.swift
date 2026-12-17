@@ -17,7 +17,7 @@ struct LiveTapeDownloaderTests {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     downloader = LiveTapeDownloader(
       stagingDirectory: root.appending(component: ".staging", directoryHint: .isDirectory),
-      makeConfiguration: { StubURLProtocol.configuration() })
+      makeConfiguration: { StubURLProtocol.configuration() }, retryDelay: .zero)
   }
 
   var source: URL { URL(string: "https://tapes.example/\(route)/original.wav?X-Amz-Signature=s")! }
@@ -106,6 +106,60 @@ struct LiveTapeDownloaderTests {
     }
 
     expectNoDifference(try String(contentsOf: destination, encoding: .utf8), "old")
+    expectNoDifference(try stagingFiles(), [])
+  }
+
+  // MARK: - Retrying dropped connections
+
+  @Test func droppedConnectionsAreRetriedThenCommit() async throws {
+    StubURLProtocol.register(
+      route,
+      reply: .init(
+        status: 200, headers: ["Content-Length": "5"], chunks: [Data("audio".utf8)],
+        failingRequests: LiveTapeDownloader.maxAttempts - 1))
+
+    _ = try await downloader.run(from: source, to: destination) { _ in }
+
+    expectNoDifference(try String(contentsOf: destination, encoding: .utf8), "audio")
+    expectNoDifference(try stagingFiles(), [])
+  }
+
+  @Test func connectionThatKeepsDroppingFailsAfterTheLastAttempt() async throws {
+    StubURLProtocol.register(
+      route,
+      reply: .init(
+        status: 200, chunks: [Data("audio".utf8)],
+        failingRequests: LiveTapeDownloader.maxAttempts))
+
+    let error = await #expect(throws: URLError.self) {
+      try await downloader.run(from: source, to: destination) { _ in }
+    }
+
+    expectNoDifference(error?.code, .secureConnectionFailed)
+
+    expectNoDifference(FileManager.default.fileExists(atPath: destination.path), false)
+    expectNoDifference(try stagingFiles(), [])
+  }
+
+  @Test func connectionDroppedMidTransferRestartsTheFile() async throws {
+    serve(["half of the n"], failsAfterChunks: true)
+    let attempts = LockIsolated(0)
+    let downloader = LiveTapeDownloader(
+      stagingDirectory: downloader.stagingDirectory,
+      makeConfiguration: { [route] in
+        attempts.withValue { $0 += 1 }
+        if attempts.value == LiveTapeDownloader.maxAttempts {
+          StubURLProtocol.register(
+            route,
+            reply: .init(
+              status: 200, headers: ["Content-Length": "5"], chunks: [Data("whole".utf8)]))
+        }
+        return StubURLProtocol.configuration()
+      }, retryDelay: .zero)
+
+    _ = try await downloader.run(from: source, to: destination) { _ in }
+
+    expectNoDifference(try String(contentsOf: destination, encoding: .utf8), "whole")
     expectNoDifference(try stagingFiles(), [])
   }
 
