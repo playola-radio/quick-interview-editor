@@ -135,6 +135,15 @@ struct SourcetapeQueueView: View {
   // MARK: - List
 
   private var list: some View {
+    ScrollViewReader { proxy in
+      scrollingList
+        .onChange(of: model.selectedTapeID) { _, id in
+          if let id { proxy.scrollTo(id) }
+        }
+    }
+  }
+
+  private var scrollingList: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 2) {
         sectionHeader(
