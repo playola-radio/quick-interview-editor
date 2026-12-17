@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     _ sender: NSApplication, hasVisibleWindows flag: Bool
   ) -> Bool {
     guard !flag else { return true }
-    let opened = MainActor.assumeIsolated { SourcetapeQueueWindowOpener.open() }
+    let opened = MainActor.assumeIsolated { SourcetapeQueueWindowOpener.shared.open() }
     return !opened
   }
 

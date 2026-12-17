@@ -47,7 +47,7 @@ struct ProjectHostView: View {
       .onAppear {
         document.saveStatus = model.saveStatus
         model.sourcetapeBridge = sourcetapeBridge
-        SourcetapeQueueWindowOpener.capture(openWindow)
+        SourcetapeQueueWindowOpener.shared.projectWindowAppeared { openWindow(id: $0) }
         launch.viewAppeared()
       }
       .onChange(of: fileURL) { _, url in

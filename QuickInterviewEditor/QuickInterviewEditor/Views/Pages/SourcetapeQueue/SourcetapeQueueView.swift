@@ -289,7 +289,7 @@ struct SourcetapeQueueWindowContent: View {
   var body: some View {
     SourcetapeQueueView(model: model)
       .onAppear {
-        SourcetapeQueueWindowOpener.capture(openWindow)
+        SourcetapeQueueWindowOpener.shared.queueWindowAppeared { openWindow(id: $0) }
         launch.viewAppeared()
       }
       .task { await model.windowOpened() }
@@ -297,21 +297,34 @@ struct SourcetapeQueueWindowContent: View {
   }
 }
 
-/// Reaches the Sourcetapes `Window` scene from AppKit (the Dock-icon reopen), through an
-/// `openWindow` action captured from any SwiftUI window that has appeared.
+/// Reaches the Sourcetapes `Window` scene from outside it, through an `openWindow` action
+/// captured from whichever SwiftUI window appeared last.
 @MainActor
-enum SourcetapeQueueWindowOpener {
+final class SourcetapeQueueWindowOpener {
   static let windowID = "sourcetapes"
-  private static var openWindow: OpenWindowAction?
+  static let shared = SourcetapeQueueWindowOpener()
 
-  static func capture(_ action: OpenWindowAction) {
-    openWindow = action
+  private var openWindow: ((String) -> Void)?
+  private var queueWindowHasAppeared = false
+
+  func queueWindowAppeared(_ openWindow: @escaping (String) -> Void) {
+    self.openWindow = openWindow
+    queueWindowHasAppeared = true
   }
 
-  /// `false` when no window has captured an action yet.
-  static func open() -> Bool {
+  /// The Sourcetapes window is the launch window, but macOS window restoration skips its
+  /// `.presented` launch behavior; the first project window to appear brings it up instead.
+  func projectWindowAppeared(_ openWindow: @escaping (String) -> Void) {
+    self.openWindow = openWindow
+    guard !queueWindowHasAppeared else { return }
+    queueWindowHasAppeared = true
+    openWindow(Self.windowID)
+  }
+
+  /// For a Dock-icon reopen; `false` when no window has appeared yet.
+  func open() -> Bool {
     guard let openWindow else { return false }
-    openWindow(id: windowID)
+    openWindow(Self.windowID)
     return true
   }
 }
