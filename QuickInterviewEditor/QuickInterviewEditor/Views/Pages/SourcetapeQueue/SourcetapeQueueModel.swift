@@ -1053,7 +1053,8 @@ final class SourcetapeQueueModel: ViewModel {
     if let tape = tapes[id: id] {
       return PlayolaTapeLink(
         environment: account.environment, stationId: tape.stationId, sourceTapeId: tape.id,
-        stationName: tape.station?.name ?? "", sourceTapeName: tape.name)
+        stationName: tape.station?.name ?? "", sourceTapeName: tape.name,
+        durationMS: tape.durationMS, createdAt: tape.createdAt)
     }
     return removedTapes[id: id]?.link
   }
@@ -1135,9 +1136,9 @@ final class SourcetapeQueueModel: ViewModel {
       id: removed.id,
       title: removed.lastKnown?.name ?? removed.link?.sourceTapeName ?? "",
       detail: detailText(
-        durationMS: removed.lastKnown?.durationMS,
+        durationMS: removed.lastKnown?.durationMS ?? removed.link?.durationMS,
         stationName: removed.lastKnown?.station?.name ?? removed.link?.stationName,
-        createdAt: removed.lastKnown?.createdAt),
+        createdAt: removed.lastKnown?.createdAt ?? removed.link?.createdAt),
       statusText: "Removed from Playola · your edits are kept",
       statusTone: .removed)
   }

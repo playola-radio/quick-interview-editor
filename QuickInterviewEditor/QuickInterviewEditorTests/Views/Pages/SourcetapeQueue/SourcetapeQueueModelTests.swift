@@ -1185,8 +1185,7 @@ struct SourcetapeQueueModelTests {
       expectNoDifference(
         model.activeRows[2],
         Self.row(
-          "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape",
-          detail: "Bri Bagwell Radio"))
+          "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape"))
 
       harness.serverTapes.setValue([])
       await model.refreshTapped()
@@ -1196,8 +1195,7 @@ struct SourcetapeQueueModelTests {
         [
           Self.row("a", "Removed from Playola · your edits are kept", .removed),
           Self.row(
-            "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape",
-            detail: "Bri Bagwell Radio"),
+            "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape"),
         ])
       expectNoDifference(model.contextMenu(for: "a").isMarkDisabled, true)
     }

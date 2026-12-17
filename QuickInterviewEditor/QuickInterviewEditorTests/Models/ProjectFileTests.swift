@@ -53,6 +53,16 @@ struct ProjectFileTests {
       try ProjectPackage.projectDecoder().decode(ProjectFile.self, from: legacy).playolaLink, nil)
   }
 
+  @Test func playolaLinkKeepsTheTapeDurationAndDate() throws {
+    var file = Fixtures.projectFile()
+    file.playolaLink = Fixtures.playolaTapeLink()
+    file.playolaLink?.durationMS = 3_134_000
+    file.playolaLink?.createdAt = Date(timeIntervalSince1970: 1_797_412_440)
+    let data = try ProjectPackage.projectEncoder().encode(file)
+    expectNoDifference(
+      try ProjectPackage.projectDecoder().decode(ProjectFile.self, from: data), file)
+  }
+
   // swiftlint:disable:next inclusive_language
   @Test func corruptMasteringManifestKeepsTheRestOfTheProjectAndDescribesTheCauseWithoutValues()
     throws
