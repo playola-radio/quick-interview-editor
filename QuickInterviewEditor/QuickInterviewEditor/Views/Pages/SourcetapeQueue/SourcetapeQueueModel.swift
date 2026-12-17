@@ -303,7 +303,7 @@ final class SourcetapeQueueModel: ViewModel {
       isMarkDisabled: isMarkDisabled(id),
       retryTitle: "Retry Download",
       isRetryDisabled: !isFailed(id),
-      redownloadTitle: "Re-download From Playola…",
+      redownloadTitle: "Re-download From Playola",
       isRedownloadDisabled: fetchFailed || isDownloadingOrQueued(id) || tapes[id: id] == nil
     )
   }
@@ -495,7 +495,7 @@ final class SourcetapeQueueModel: ViewModel {
     enqueueDownload(id, userRequested: true)
   }
 
-  /// Re-download From Playola…: fetches a fresh link, then replaces the downloaded audio in place
+  /// Re-download From Playola: fetches a fresh link, then replaces the downloaded audio in place
   /// (the `.pie` is never touched).
   func redownloadTapped(_ id: SourceTape.ID) async {
     guard !contextMenu(for: id).isRedownloadDisabled else { return }

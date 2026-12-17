@@ -608,7 +608,7 @@ struct SourcetapeQueueModelTests {
       let model = await harness.startedModel()
       expectNoDifference(
         model.activeRows, [Self.row("a", "In progress · edited Dec 2", .inProgress)])
-      expectNoDifference(model.contextMenu(for: "a").redownloadTitle, "Re-download From Playola…")
+      expectNoDifference(model.contextMenu(for: "a").redownloadTitle, "Re-download From Playola")
       expectNoDifference(model.contextMenu(for: "a").isRedownloadDisabled, false)
 
       await model.redownloadTapped("a")
@@ -1115,7 +1115,7 @@ struct SourcetapeQueueModelTests {
         SourcetapeQueueModel.ContextMenu(
           openTitle: "Open", markTitle: "Mark Finished", isMarkDisabled: true,
           retryTitle: "Retry Download", isRetryDisabled: true,
-          redownloadTitle: "Re-download From Playola…", isRedownloadDisabled: true))
+          redownloadTitle: "Re-download From Playola", isRedownloadDisabled: true))
 
       await model.openTapped("a")
       expectNoDifference(harness.documentEvents.value, [.openProject(harness.pieURL("a"))])
