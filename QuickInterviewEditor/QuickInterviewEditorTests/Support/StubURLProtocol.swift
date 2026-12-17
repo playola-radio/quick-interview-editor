@@ -70,7 +70,8 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
       return
     }
     let response = HTTPURLResponse(
-      url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)!
+      url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1",
+      headerFields: reply.headers)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     for chunk in reply.chunks {
       client?.urlProtocol(self, didLoad: chunk)
