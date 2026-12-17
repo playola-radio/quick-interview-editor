@@ -47,6 +47,63 @@ struct PlayolaSettingsModelTests {
     }
   }
 
+  @Test func sourcetapesSectionCopy() {
+    withDependencies {
+      Self.base(&$0)
+    } operation: {
+      let model = Self.makeModel(status: .signedOut(nil))
+
+      expectNoDifference(model.sourcetapesHeader, "Sourcetapes")
+      expectNoDifference(model.autoDownloadLabel, "New sourcetapes:")
+      expectNoDifference(model.autoDownloadToggleTitle, "Download automatically")
+      expectNoDifference(
+        model.autoDownloadHelp,
+        "New sourcetapes start downloading as soon as Playola assigns them to you. "
+          + "Turn this off to download each one yourself with its Download button."
+      )
+    }
+  }
+
+  @Test func autoDownloadDefaultsOn() {
+    withDependencies {
+      Self.base(&$0)
+    } operation: {
+      let model = Self.makeModel(status: .signedOut(nil))
+
+      expectNoDifference(model.isAutoDownloadOn, true)
+    }
+  }
+
+  @Test func autoDownloadToggledPersistsThroughSharedKey() {
+    withDependencies {
+      Self.base(&$0)
+    } operation: {
+      let model = Self.makeModel(status: .signedOut(nil))
+      @Shared(.autoDownloadNewSourcetapes) var autoDownload
+
+      model.autoDownloadToggled(false)
+
+      expectNoDifference(model.isAutoDownloadOn, false)
+      expectNoDifference(autoDownload, false)
+
+      model.autoDownloadToggled(true)
+
+      expectNoDifference(model.isAutoDownloadOn, true)
+      expectNoDifference(autoDownload, true)
+    }
+  }
+
+  @Test func autoDownloadReflectsSharedKeyChanges() {
+    withDependencies {
+      Self.base(&$0)
+    } operation: {
+      @Shared(.autoDownloadNewSourcetapes) var autoDownload = false
+      let model = Self.makeModel(status: .signedOut(nil))
+
+      expectNoDifference(model.isAutoDownloadOn, false)
+    }
+  }
+
   @Test func restoringShowsStatusWithNoValueOrButton() {
     withDependencies {
       Self.base(&$0)

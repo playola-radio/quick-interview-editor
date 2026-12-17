@@ -24,6 +24,13 @@ Anthropic API key resolves, so rendering a suggestions state needs
 test when it is used, so give a view whatever its `.task` calls needs, such as
 `$0.waveform = .previewValue`, and await the load before rendering.
 
+The Sourcetapes queue screens stand in for Playola with `SourcetapeQueueHarness`
+(`QuickInterviewEditorTests/Views/Pages/SourcetapeQueue/`): `harness.install(&$0)`
+swaps the Playola API, downloads, disk space and the clock for in-memory doubles, and
+`SourcetapeFixtures` (in `Fixtures.swift`) holds the design's tapes. Hold a download
+with `harness.plan(url, .hold)` and set its bar with `harness.progress(...)` to render a
+mid-download row; set `harness.freeBytes` low for the paused banner.
+
 ## Adding a screen
 
 In `QuickInterviewEditor/QuickInterviewEditorTests/ScreenRenders/ScreenRenders.swift`

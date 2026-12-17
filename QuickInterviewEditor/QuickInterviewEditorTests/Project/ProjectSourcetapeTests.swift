@@ -518,6 +518,16 @@ struct ProjectSourcetapeTests {
     expectNoDifference(model.presentedAlert, nil)
   }
 
+  @Test func aSignedOutUpdatePresentsNoAlert() async {
+    let model = linkedModel(
+      bridge: SourcetapeQueueBridge(
+        snapshot: { _ in .fixture() }, toggleFinished: { _ in .signedOut }))
+
+    await model.markFinishedTapped()
+
+    expectNoDifference(model.presentedAlert, nil)
+  }
+
   @Test func aRemovedTapePresentsTheRemovedAlert() async {
     let model = linkedModel(
       bridge: SourcetapeQueueBridge(

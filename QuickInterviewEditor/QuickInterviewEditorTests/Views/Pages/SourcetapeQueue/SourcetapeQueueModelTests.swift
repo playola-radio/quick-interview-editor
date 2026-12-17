@@ -2,6 +2,7 @@ import ConcurrencyExtras
 import CustomDump
 import Dependencies
 import Foundation
+import Sharing
 import Testing
 
 @testable import PlayolaInterviewEditor
@@ -1051,17 +1052,24 @@ struct SourcetapeQueueModelTests {
       harness.install(&$0)
     } operation: {
       let model = await harness.startedModel()
+      expectNoDifference(model.isPresentingAlert, false)
 
       await model.markTapped("a")
 
       expectNoDifference(model.activeRows.map(\.id), ["a"])
       expectNoDifference(model.finishedRows, [])
       expectNoDifference(
-        model.errorMessage,
-        "Couldn't update this sourcetape on Playola. Check your connection and try again.")
+        model.presentedAlert,
+        PlayolaAlert(
+          title: "Couldn't Update Sourcetape",
+          message:
+            "Couldn't update this sourcetape on Playola. Check your connection and try again."))
+      expectNoDifference(model.isPresentingAlert, true)
+      expectNoDifference(model.alertDismissLabel, "OK")
 
       model.errorDismissed()
-      expectNoDifference(model.errorMessage, nil)
+      expectNoDifference(model.presentedAlert, nil)
+      expectNoDifference(model.isPresentingAlert, false)
     }
   }
 
@@ -1311,7 +1319,11 @@ struct SourcetapeQueueModelTests {
 
       await model.openTapped("a")
 
-      expectNoDifference(model.errorMessage, "Couldn't open the project for this sourcetape.")
+      expectNoDifference(
+        model.presentedAlert,
+        PlayolaAlert(
+          title: "Couldn't Open Sourcetape",
+          message: "Couldn't open the project for this sourcetape."))
     }
   }
 
@@ -1326,7 +1338,10 @@ struct SourcetapeQueueModelTests {
 
       await model.openTapped("z")
 
-      expectNoDifference(model.errorMessage, "This sourcetape's audio isn't on this Mac.")
+      expectNoDifference(
+        model.presentedAlert,
+        PlayolaAlert(
+          title: "Couldn't Open Sourcetape", message: "This sourcetape's audio isn't on this Mac."))
       expectNoDifference(harness.documentEvents.value, [])
     }
   }
@@ -1345,7 +1360,57 @@ struct SourcetapeQueueModelTests {
     }
   }
 
+  @Test func droppedAudioOpensInANewProjectWindow() async {
+    let harness = Harness()
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      let notes = URL(fileURLWithPath: "/tmp/notes.txt")
+      let audio = URL(fileURLWithPath: "/tmp/interview.wav")
+
+      expectNoDifference(model.filesDropped([notes]), false)
+      expectNoDifference(harness.documentEvents.value, [])
+
+      expectNoDifference(model.filesDropped([notes, audio]), true)
+      expectNoDifference(harness.documentEvents.value, [.openLocalAudio(audio)])
+    }
+  }
+
   // MARK: - Sections, search and selection
+
+  @Test func arrowKeysMoveTheSelectionThroughVisibleRows() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([
+      Harness.tape("a", status: .inProgress),
+      Harness.tape("b", status: .inProgress),
+      Harness.tape("c", status: .processingCompleted),
+    ])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      let active = model.activeRows.map(\.id)
+      expectNoDifference(Set(active), ["a", "b"])
+
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[0])
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[1])
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[1])
+
+      model.finishedSectionToggled()
+      model.downArrowPressed()
+      expectNoDifference(model.selectedTapeID, "c")
+      model.upArrowPressed()
+      expectNoDifference(model.selectedTapeID, active[1])
+
+      model.rowTapped(nil)
+      model.upArrowPressed()
+      expectNoDifference(model.selectedTapeID, "c")
+    }
+  }
 
   @Test func searchFiltersFinishedTapesAndHiddenSelectionClears() async {
     let harness = Harness()
@@ -1713,5 +1778,193 @@ struct SourcetapeQueueModelTests {
     let session = PlayolaSessionModel(allowsServerSwitching: true)
     await session.appLaunched()
     return session
+  }
+
+  // MARK: - Project window bridge
+
+  @Test func bridgeSnapshotIsUnavailableBeforeTheFirstLoadAndWhenSignedOut() async {
+    let harness = Harness()
+    harness.tokens.setValue([:])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: nil, tapeState: .unavailable, isUpdating: false))
+    }
+  }
+
+  @Test func bridgeSnapshotReadsActiveFinishedAndMissingTapes() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([
+      Harness.tape("a", status: .inProgress),
+      Harness.tape("b", status: .processingCompleted),
+    ])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .active, isUpdating: false))
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("b")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .finished, isUpdating: false))
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("z")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .unavailable, isUpdating: false))
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a", .staging)),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .unavailable, isUpdating: false))
+    }
+  }
+
+  @Test func bridgeSnapshotIsUpdatingWhileTheStatusUpdateRuns() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    let gate = QueueGate()
+    harness.statusGate.setValue(gate)
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let toggle = Task { await model.projectBridge.toggleFinished(Harness.key("a")) }
+      await gate.waitUntilStarted()
+      expectNoDifference(model.bridgeSnapshot(for: Harness.key("a")).isUpdating, true)
+
+      gate.open()
+      let outcome = await toggle.value
+      expectNoDifference(outcome, .updated)
+      expectNoDifference(
+        model.bridgeSnapshot(for: Harness.key("a")),
+        SourcetapeQueueBridge.Snapshot(
+          environment: .production, tapeState: .finished, isUpdating: false))
+      expectNoDifference(model.finishedRows.map(\.id), ["a"])
+    }
+  }
+
+  @Test func bridgeToggleMovesAFinishedTapeBackToActive() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .processingCompleted)])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .updated)
+      expectNoDifference(harness.statusRequests.value.last?.status, .inProgress)
+      expectNoDifference(model.activeRows.map(\.id), ["a"])
+    }
+  }
+
+  @Test func bridgeToggleFailureLeavesTheQueueErrorAlone() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(URLError(.notConnectedToInternet))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .failed)
+      expectNoDifference(model.errorMessage, nil)
+      expectNoDifference(model.activeRows.map(\.id), ["a"])
+    }
+  }
+
+  @Test func bridgeToggleRejectedByPlayolaSignsOutAndReportsSignedOut() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(PlayolaAPIError.unauthorized)
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .signedOut)
+      expectNoDifference(model.screen, .signIn)
+      expectNoDifference(model.errorMessage, nil)
+    }
+  }
+
+  @Test func bridgeToggleConflictReportsRemovedWithoutAQueueError() async {
+    let harness = Harness()
+    harness.serverTapes.setValue([Harness.tape("a", status: .inProgress)])
+    harness.statusError.setValue(PlayolaAPIError.conflict)
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .removed)
+      await model.backgroundWorkFinished()
+      expectNoDifference(model.errorMessage, nil)
+    }
+  }
+
+  @Test func bridgeToggleOnATapeNotInTheListReportsRemoved() async {
+    let harness = Harness()
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+
+      let outcome = await model.projectBridge.toggleFinished(Harness.key("a"))
+      expectNoDifference(outcome, .removed)
+      expectNoDifference(harness.statusRequests.value, [])
+    }
+  }
+
+  // MARK: - Open Settings…
+
+  @Test func autoDownloadOffBannerOpensSettingsOnThePlayolaTab() async {
+    let harness = Harness()
+    harness.setAutoDownload(false)
+    harness.serverTapes.setValue([Harness.tape("a")])
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      @Shared(.settingsTab) var settingsTab
+      expectNoDifference(model.banner?.kind, .autoDownloadOff)
+
+      let opensSettings = await model.bannerButtonTapped()
+
+      expectNoDifference(opensSettings, true)
+      expectNoDifference(settingsTab, .playola)
+    }
+  }
+
+  @Test func recoveringFromTheOfflineBannerWithAutoDownloadOffDoesNotOpenSettings() async {
+    let harness = Harness()
+    harness.setAutoDownload(false)
+    harness.listError.setValue(URLError(.notConnectedToInternet))
+    await withDependencies {
+      harness.install(&$0)
+    } operation: {
+      let model = await harness.startedModel()
+      @Shared(.settingsTab) var settingsTab
+      expectNoDifference(model.banner?.kind, .offline)
+
+      harness.listError.setValue(nil)
+      let opensSettings = await model.bannerButtonTapped()
+
+      expectNoDifference(model.banner?.kind, .autoDownloadOff)
+      expectNoDifference(opensSettings, false)
+      expectNoDifference(settingsTab, .general)
+    }
   }
 }

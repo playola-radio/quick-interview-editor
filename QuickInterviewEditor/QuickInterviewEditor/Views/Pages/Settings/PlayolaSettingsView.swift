@@ -27,6 +27,25 @@ struct PlayolaSettingsView: View {
       } header: {
         Text(model.accountHeader)
       }
+      Section {
+        LabeledContent(model.autoDownloadLabel) {
+          VStack(alignment: .leading, spacing: 4) {
+            Toggle(
+              model.autoDownloadToggleTitle,
+              isOn: Binding(
+                get: { model.isAutoDownloadOn },
+                set: { model.autoDownloadToggled($0) })
+            )
+            .toggleStyle(.checkbox)
+            Text(model.autoDownloadHelp)
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      } header: {
+        Text(model.sourcetapesHeader)
+      }
       if model.showsServerPicker {
         Section {
           Picker(

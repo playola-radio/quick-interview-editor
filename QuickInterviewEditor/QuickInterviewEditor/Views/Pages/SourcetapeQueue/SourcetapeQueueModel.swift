@@ -32,6 +32,7 @@ final class SourcetapeQueueModel: ViewModel {
   // MARK: - Shared State
   @ObservationIgnored @Shared(.playolaAccount) var account
   @ObservationIgnored @Shared(.autoDownloadNewSourcetapes) var autoDownload
+  @ObservationIgnored @Shared(.settingsTab) var settingsTab
 
   // MARK: - Initialization
   init(session: PlayolaSessionModel) {
@@ -242,6 +243,16 @@ final class SourcetapeQueueModel: ViewModel {
     return nil
   }
 
+  var presentedAlert: PlayolaAlert? {
+    errorMessage.map {
+      let isOpenFailure = $0 == Self.openFailedMessage || $0 == Self.audioMissingMessage
+      return PlayolaAlert(
+        title: isOpenFailure ? Self.openFailedTitle : Self.statusUpdateFailedTitle, message: $0)
+    }
+  }
+  var isPresentingAlert: Bool { errorMessage != nil }
+  let alertDismissLabel = "OK"
+
   var activeRows: [Row] {
     activeIDs.compactMap(row(for:))
   }
@@ -281,6 +292,8 @@ final class SourcetapeQueueModel: ViewModel {
   }
 
   var isOpenButtonDisabled: Bool { selectedTapeID == nil }
+
+  func isRowSelected(_ id: SourceTape.ID) -> Bool { selectedTapeID == id }
 
   func contextMenu(for id: SourceTape.ID) -> ContextMenu {
     ContextMenu(
@@ -347,14 +360,21 @@ final class SourcetapeQueueModel: ViewModel {
     await refresh()
   }
 
-  func bannerButtonTapped() async {
+  /// Returns whether the view should open the Settings window, decided before any recovery
+  /// changes which banner shows.
+  @discardableResult
+  func bannerButtonTapped() async -> Bool {
     switch banner?.kind {
     case .offline: await refresh()
     case .lowDisk:
       lowDiskFreeBytes = nil
       pumpDownloads()
-    case .autoDownloadOff, nil: break
+    case .autoDownloadOff:
+      $settingsTab.withLock { $0 = .playola }
+      return true
+    case nil: break
     }
+    return false
   }
 
   func signInTapped() async {
@@ -377,12 +397,31 @@ final class SourcetapeQueueModel: ViewModel {
     selectedTapeID = id
   }
 
+  /// Up Arrow selects the visible row above the selection (the last row when none is selected).
+  func upArrowPressed() {
+    moveSelection(by: -1)
+  }
+
+  /// Down Arrow selects the visible row below the selection (the first row when none is
+  /// selected).
+  func downArrowPressed() {
+    moveSelection(by: 1)
+  }
+
   func errorDismissed() {
     errorMessage = nil
   }
 
   func importLocalAudioTapped() async {
     await documents.importLocalAudio()
+  }
+
+  /// A drop can carry anything; the first audio file opens in a new project window (which waits
+  /// for model setup before importing). Returns whether the drop was taken.
+  func filesDropped(_ urls: [URL]) -> Bool {
+    guard let url = urls.first(where: ProjectModel.isAudioFile) else { return false }
+    documents.openLocalAudio(url)
+    return true
   }
 
   func openProjectFileTapped() async {
@@ -415,13 +454,38 @@ final class SourcetapeQueueModel: ViewModel {
 
   /// Mark Finished on an active tape, Move Back to Active on a finished one.
   func markTapped(_ id: SourceTape.ID) async {
-    guard let tape = tapes[id: id] else { return }
-    let status: SourceTapeStatus =
-      tape.status == .processingCompleted ? .inProgress : .processingCompleted
-    guard await updateStatus(id, to: status) else { return }
-    if status == .processingCompleted, downloadStates[id] != nil, activeDownloads[id] == nil {
-      dropQueuedDownload(id)
+    await toggleFinished(id, reportsErrors: true)
+  }
+
+  /// How a sourcetape project window reads and toggles its tape. It never sets `errorMessage`:
+  /// the project window shows its own alert from the returned outcome.
+  var projectBridge: SourcetapeQueueBridge {
+    SourcetapeQueueBridge(
+      snapshot: { [weak self] key in
+        self?.bridgeSnapshot(for: key)
+          ?? SourcetapeQueueBridge.Snapshot(
+            environment: nil, tapeState: .unavailable, isUpdating: false)
+      },
+      toggleFinished: { [weak self] key in
+        guard let self, self.isSignedIn, key.environment == self.account.environment else {
+          return .failed
+        }
+        guard self.tapes[id: key.sourceTapeId] != nil else { return .removed }
+        return await self.toggleFinished(key.sourceTapeId, reportsErrors: false)
+      })
+  }
+
+  func bridgeSnapshot(for key: TapeIndexKey) -> SourcetapeQueueBridge.Snapshot {
+    let environment = isSignedIn ? account.environment : nil
+    let id = key.sourceTapeId
+    guard isSignedIn, key.environment == account.environment, let tape = tapes[id: id] else {
+      return SourcetapeQueueBridge.Snapshot(
+        environment: environment, tapeState: .unavailable, isUpdating: false)
     }
+    return SourcetapeQueueBridge.Snapshot(
+      environment: environment,
+      tapeState: tape.status == .processingCompleted ? .finished : .active,
+      isUpdating: pendingStatus[id] != nil)
   }
 
   /// The row's inline Download or Retry button, and the context menu's Retry Download.
@@ -814,7 +878,7 @@ final class SourcetapeQueueModel: ViewModel {
       do {
         try await documents.openProject(pieURL)
       } catch {
-        errorMessage = "Couldn't open the project for this sourcetape."
+        errorMessage = Self.openFailedMessage
         return
       }
       await tapeOpened(id, generation: generation)
@@ -826,7 +890,7 @@ final class SourcetapeQueueModel: ViewModel {
       enqueueDownload(id, userRequested: true)
     } else {
       pendingOpen.remove(id)
-      errorMessage = "This sourcetape's audio isn't on this Mac."
+      errorMessage = Self.audioMissingMessage
     }
   }
 
@@ -835,22 +899,39 @@ final class SourcetapeQueueModel: ViewModel {
     await updateStatus(id, to: .inProgress)
   }
 
-  /// Ignored while the tape's previous status update is still in flight. `true` once Playola
-  /// confirmed the new status.
   @discardableResult
-  private func updateStatus(_ id: SourceTape.ID, to status: SourceTapeStatus) async -> Bool {
-    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return false }
+  private func toggleFinished(_ id: SourceTape.ID, reportsErrors: Bool) async
+    -> SourcetapeQueueBridge.Outcome
+  {
+    guard let tape = tapes[id: id] else { return .failed }
+    let status: SourceTapeStatus =
+      tape.status == .processingCompleted ? .inProgress : .processingCompleted
+    let result = await updateStatus(id, to: status, reportsErrors: reportsErrors)
+    guard result == .updated else { return result }
+    if status == .processingCompleted, downloadStates[id] != nil, activeDownloads[id] == nil {
+      dropQueuedDownload(id)
+    }
+    return result
+  }
+
+  /// Ignored while the tape's previous status update is still in flight. With `reportsErrors`
+  /// off, a failure leaves `errorMessage` alone for the caller to report.
+  @discardableResult
+  private func updateStatus(
+    _ id: SourceTape.ID, to status: SourceTapeStatus, reportsErrors: Bool = true
+  ) async -> SourcetapeQueueBridge.Outcome {
+    guard let tape = tapes[id: id], pendingStatus[id] == nil else { return .failed }
     let environment = account.environment
     let generation = generation
     let previous = tape.status
     tapes[id: id]?.status = status
     pendingStatus[id] = status
     let token = try? await tokenStore.load(environment)
-    guard isCurrent(generation) else { return false }
+    guard isCurrent(generation) else { return .signedOut }
     guard let token else {
       rollBackStatus(id, previous: previous)
-      errorMessage = Self.statusUpdateFailedMessage
-      return false
+      if reportsErrors { errorMessage = Self.statusUpdateFailedMessage }
+      return .failed
     }
     let result: Result<SourceTape, any Error>
     do {
@@ -859,23 +940,47 @@ final class SourcetapeQueueModel: ViewModel {
     } catch {
       result = .failure(error)
     }
-    guard isCurrent(generation) else { return false }
+    guard isCurrent(generation) else { return .signedOut }
+    let request = StatusRequest(
+      id: id, previous: previous, token: token, environment: environment,
+      generation: generation, reportsErrors: reportsErrors)
+    return await statusUpdateAnswered(request, result: result)
+  }
+
+  private struct StatusRequest {
+    let id: SourceTape.ID
+    let previous: SourceTapeStatus
+    let token: String
+    let environment: PlayolaEnvironment
+    let generation: Int
+    let reportsErrors: Bool
+  }
+
+  private func statusUpdateAnswered(
+    _ request: StatusRequest, result: Result<SourceTape, any Error>
+  ) async -> SourcetapeQueueBridge.Outcome {
+    let id = request.id
+    let previous = request.previous
+    let reportsErrors = request.reportsErrors
     switch result {
     case .success(let updated):
       pendingStatus[id] = nil
       if refreshTask != nil { settledStatus[id] = updated.status }
       merge(updated)
-      return true
+      return .updated
     case .failure(PlayolaAPIError.unauthorized):
       rollBackStatus(id, previous: previous)
-      await session.handleUnauthorized(token: token, environment: environment)
+      await session.handleUnauthorized(token: request.token, environment: request.environment)
+      return .signedOut
     case .failure(PlayolaAPIError.conflict):
-      await tapeConflicted(id, previous: previous, generation: generation)
+      await tapeConflicted(
+        id, previous: previous, generation: request.generation, reportsErrors: reportsErrors)
+      return .removed
     case .failure:
       rollBackStatus(id, previous: previous)
-      errorMessage = Self.statusUpdateFailedMessage
+      if reportsErrors { errorMessage = Self.statusUpdateFailedMessage }
+      return .failed
     }
-    return false
   }
 
   /// The PUT answers without the station or counts, so those stay from the list.
@@ -889,6 +994,10 @@ final class SourcetapeQueueModel: ViewModel {
     tapes[id: updated.id] = merged
   }
 
+  private static let statusUpdateFailedTitle = "Couldn't Update Sourcetape"
+  private static let openFailedTitle = "Couldn't Open Sourcetape"
+  private static let openFailedMessage = "Couldn't open the project for this sourcetape."
+  private static let audioMissingMessage = "This sourcetape's audio isn't on this Mac."
   private static let statusUpdateFailedMessage =
     "Couldn't update this sourcetape on Playola. Check your connection and try again."
   static let removedOnPlayolaMessage = "This sourcetape was removed on Playola."
@@ -901,7 +1010,7 @@ final class SourcetapeQueueModel: ViewModel {
   /// A 409: Playola rejected the tape. With a local `.pie` the row turns into a removed row;
   /// without one it drops with an error. Either way the list is re-fetched.
   private func tapeConflicted(
-    _ id: SourceTape.ID, previous: SourceTapeStatus, generation: Int
+    _ id: SourceTape.ID, previous: SourceTapeStatus, generation: Int, reportsErrors: Bool
   ) async {
     pendingStatus[id] = nil
     conflicted.insert(id)
@@ -913,7 +1022,7 @@ final class SourcetapeQueueModel: ViewModel {
       let link = await tapeIndexStore.readPlayolaLink(pieURL)
       guard isCurrent(generation) else { return }
       removedTapes[id: id] = RemovedTape(id: id, lastKnown: lastKnown, link: link)
-    } else {
+    } else if reportsErrors {
       errorMessage = Self.removedOnPlayolaMessage
     }
     tapes.remove(id: id)
@@ -995,6 +1104,18 @@ final class SourcetapeQueueModel: ViewModel {
     if isActiveExpanded { ids.formUnion(activeRows.map(\.id)) }
     if isFinishedExpanded { ids.formUnion(finishedRows.map(\.id)) }
     return ids
+  }
+
+  private func moveSelection(by offset: Int) {
+    var ids: [SourceTape.ID] = []
+    if isActiveExpanded { ids += activeRows.map(\.id) }
+    if isFinishedExpanded { ids += finishedRows.map(\.id) }
+    guard !ids.isEmpty else { return }
+    guard let selectedTapeID, let index = ids.firstIndex(of: selectedTapeID) else {
+      self.selectedTapeID = offset > 0 ? ids.first : ids.last
+      return
+    }
+    self.selectedTapeID = ids[min(max(index + offset, 0), ids.count - 1)]
   }
 
   private func clearHiddenSelection() {
