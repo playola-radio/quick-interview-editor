@@ -298,7 +298,8 @@ struct SourcetapeQueueWindowContent: View {
   var body: some View {
     SourcetapeQueueView(model: model)
       .onAppear {
-        SourcetapeQueueWindowOpener.shared.queueWindowAppeared { openWindow(id: $0) }
+        let openSourcetapes = openWindow
+        SourcetapeQueueWindowOpener.shared.queueWindowAppeared { openSourcetapes(id: $0) }
         launch.viewAppeared()
       }
       .task { await model.windowOpened() }
