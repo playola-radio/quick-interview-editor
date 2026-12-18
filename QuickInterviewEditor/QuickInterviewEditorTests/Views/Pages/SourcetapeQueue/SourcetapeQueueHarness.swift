@@ -119,7 +119,8 @@ final class SourcetapeQueueHarness: Sendable {
   static func link(_ id: String, name: String? = nil) -> PlayolaTapeLink {
     PlayolaTapeLink(
       environment: .production, stationId: "s1", sourceTapeId: id,
-      stationName: "Bri Bagwell Radio", sourceTapeName: name ?? "Tape \(id.uppercased())")
+      stationName: "Bri Bagwell Radio", sourceTapeName: name ?? "Tape \(id.uppercased())",
+      durationMS: 3_134_000, createdAt: now)
   }
 
   /// Where a tape's downloaded audio lands under this harness's store.

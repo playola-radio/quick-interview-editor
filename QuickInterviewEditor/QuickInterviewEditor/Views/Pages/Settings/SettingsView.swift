@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum SettingsLayout {
+  /// The Settings toolbar is only as wide as the current tab; below this the last tab (Playola)
+  /// spills into a » overflow menu that can't open it.
+  static let tabWidth: CGFloat = 560
+}
+
 /// API-key entry, shared by the Settings scene and the cut-suggester onboarding sheet.
 /// All copy and enablement come from the model; the view only lays out and binds.
 struct SettingsView: View {
@@ -45,7 +51,7 @@ struct SettingsView: View {
       }
     }
     .padding()
-    .frame(width: 460)
+    .frame(width: SettingsLayout.tabWidth)
     .onAppear { model.onAppear() }
   }
 }

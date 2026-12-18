@@ -306,7 +306,14 @@ struct ProjectPackageTests {
 
   // MARK: - Playola link
 
-  @Test(arguments: [nil, Fixtures.playolaTapeLink()])
+  @Test(arguments: [
+    nil,
+    Fixtures.playolaTapeLink(),
+    PlayolaTapeLink(
+      environment: .staging, stationId: "station-1", sourceTapeId: "tape-1",
+      stationName: "Wildflowers Radio", sourceTapeName: "Wildflowers Interview",
+      durationMS: 185_000, createdAt: Date(timeIntervalSince1970: 1_776_286_980)),
+  ])
   func readPlayolaLinkReadsTheLinkFromASavedPackage(_ link: PlayolaTapeLink?) throws {
     var file = Fixtures.projectFile()
     file.playolaLink = link

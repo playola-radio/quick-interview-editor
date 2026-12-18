@@ -222,8 +222,9 @@ final class SourcetapeQueueModel: ViewModel {
     if fetchFailed {
       return Banner(
         kind: .offline,
-        message:
-          "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute.",
+        message: hasFetched
+          ? "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute."
+          : "Couldn't reach Playola. Trying again in 1 minute.",
         buttonTitle: "Try Again")
     }
     if let lowDiskFreeBytes {
@@ -302,7 +303,7 @@ final class SourcetapeQueueModel: ViewModel {
       isMarkDisabled: isMarkDisabled(id),
       retryTitle: "Retry Download",
       isRetryDisabled: !isFailed(id),
-      redownloadTitle: "Re-download From Playola…",
+      redownloadTitle: "Re-download From Playola",
       isRedownloadDisabled: fetchFailed || isDownloadingOrQueued(id) || tapes[id: id] == nil
     )
   }
@@ -494,7 +495,7 @@ final class SourcetapeQueueModel: ViewModel {
     enqueueDownload(id, userRequested: true)
   }
 
-  /// Re-download From Playola…: fetches a fresh link, then replaces the downloaded audio in place
+  /// Re-download From Playola: fetches a fresh link, then replaces the downloaded audio in place
   /// (the `.pie` is never touched).
   func redownloadTapped(_ id: SourceTape.ID) async {
     guard !contextMenu(for: id).isRedownloadDisabled else { return }
@@ -1052,7 +1053,8 @@ final class SourcetapeQueueModel: ViewModel {
     if let tape = tapes[id: id] {
       return PlayolaTapeLink(
         environment: account.environment, stationId: tape.stationId, sourceTapeId: tape.id,
-        stationName: tape.station?.name ?? "", sourceTapeName: tape.name)
+        stationName: tape.station?.name ?? "", sourceTapeName: tape.name,
+        durationMS: tape.durationMS, createdAt: tape.createdAt)
     }
     return removedTapes[id: id]?.link
   }
@@ -1134,9 +1136,9 @@ final class SourcetapeQueueModel: ViewModel {
       id: removed.id,
       title: removed.lastKnown?.name ?? removed.link?.sourceTapeName ?? "",
       detail: detailText(
-        durationMS: removed.lastKnown?.durationMS,
+        durationMS: removed.lastKnown?.durationMS ?? removed.link?.durationMS,
         stationName: removed.lastKnown?.station?.name ?? removed.link?.stationName,
-        createdAt: removed.lastKnown?.createdAt),
+        createdAt: removed.lastKnown?.createdAt ?? removed.link?.createdAt),
       statusText: "Removed from Playola · your edits are kept",
       statusTone: .removed)
   }

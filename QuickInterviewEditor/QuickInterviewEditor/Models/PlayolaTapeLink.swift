@@ -2,8 +2,8 @@ import Foundation
 
 /// The Playola sourcetape a `.pie` project was created from (schema v4). Set once when the
 /// project is created from the sourcetape queue and never edited afterwards; `nil` for every
-/// locally imported project. The names are an offline display fallback only — the server's
-/// list response wins whenever it is available.
+/// locally imported project. The names, duration and date are an offline display fallback
+/// only — the server's list response wins whenever it is available.
 struct PlayolaTapeLink: Codable, Equatable, Sendable {
   /// The server the tape was listed from, so the same id on two servers never collides.
   var environment: PlayolaEnvironment
@@ -11,6 +11,9 @@ struct PlayolaTapeLink: Codable, Equatable, Sendable {
   var sourceTapeId: String
   var stationName: String
   var sourceTapeName: String
+  /// `nil` in projects created before these were recorded.
+  var durationMS: Int?
+  var createdAt: Date?
 }
 
 extension PlayolaTapeLink {

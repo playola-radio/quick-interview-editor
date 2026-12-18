@@ -145,7 +145,9 @@ enum ProjectPackage {
     guard (1...ProjectFile.maximumReadableSchemaVersion).contains(probe.schemaVersion) else {
       throw ProjectPackageError.unsupportedSchema(probe.schemaVersion)
     }
-    return try decodeJSON(PlayolaLinkProbe.self, from: data, file: "project.json").playolaLink
+    return try decodeJSON(
+      PlayolaLinkProbe.self, from: data, file: "project.json", using: projectDecoder()
+    ).playolaLink
   }
 
   static func decode(_ root: FileWrapper) throws -> DecodedPackage {

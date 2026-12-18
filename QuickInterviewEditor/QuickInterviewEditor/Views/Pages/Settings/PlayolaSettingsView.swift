@@ -67,6 +67,6 @@ struct PlayolaSettingsView: View {
       }
     }
     .padding()
-    .frame(width: 460)
+    .frame(width: SettingsLayout.tabWidth)
   }
 }

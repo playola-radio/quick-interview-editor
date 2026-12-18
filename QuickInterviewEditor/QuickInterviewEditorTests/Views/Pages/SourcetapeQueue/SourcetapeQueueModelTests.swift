@@ -608,7 +608,7 @@ struct SourcetapeQueueModelTests {
       let model = await harness.startedModel()
       expectNoDifference(
         model.activeRows, [Self.row("a", "In progress · edited Dec 2", .inProgress)])
-      expectNoDifference(model.contextMenu(for: "a").redownloadTitle, "Re-download From Playola…")
+      expectNoDifference(model.contextMenu(for: "a").redownloadTitle, "Re-download From Playola")
       expectNoDifference(model.contextMenu(for: "a").isRedownloadDisabled, false)
 
       await model.redownloadTapped("a")
@@ -872,9 +872,7 @@ struct SourcetapeQueueModelTests {
       expectNoDifference(model.screen, .list)
       expectNoDifference(model.banner?.kind, .offline)
       expectNoDifference(
-        model.banner?.message,
-        "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute."
-      )
+        model.banner?.message, "Couldn't reach Playola. Trying again in 1 minute.")
       expectNoDifference(model.banner?.buttonTitle, "Try Again")
       expectNoDifference(model.headerSubtitle, "Not checked yet")
       expectNoDifference(model.activeRows, [])
@@ -906,6 +904,10 @@ struct SourcetapeQueueModelTests {
 
       expectNoDifference(model.headerSubtitle, "Last checked today at 9:14 AM")
       expectNoDifference(model.banner?.kind, .offline)
+      expectNoDifference(
+        model.banner?.message,
+        "Couldn't reach Playola. Showing your sourcetapes from the last check. Trying again in 1 minute."
+      )
       expectNoDifference(
         model.activeRows,
         [
@@ -1113,7 +1115,7 @@ struct SourcetapeQueueModelTests {
         SourcetapeQueueModel.ContextMenu(
           openTitle: "Open", markTitle: "Mark Finished", isMarkDisabled: true,
           retryTitle: "Retry Download", isRetryDisabled: true,
-          redownloadTitle: "Re-download From Playola…", isRedownloadDisabled: true))
+          redownloadTitle: "Re-download From Playola", isRedownloadDisabled: true))
 
       await model.openTapped("a")
       expectNoDifference(harness.documentEvents.value, [.openProject(harness.pieURL("a"))])
@@ -1183,8 +1185,7 @@ struct SourcetapeQueueModelTests {
       expectNoDifference(
         model.activeRows[2],
         Self.row(
-          "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape",
-          detail: "Bri Bagwell Radio"))
+          "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape"))
 
       harness.serverTapes.setValue([])
       await model.refreshTapped()
@@ -1194,8 +1195,7 @@ struct SourcetapeQueueModelTests {
         [
           Self.row("a", "Removed from Playola · your edits are kept", .removed),
           Self.row(
-            "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape",
-            detail: "Bri Bagwell Radio"),
+            "z", "Removed from Playola · your edits are kept", .removed, title: "Old Tape"),
         ])
       expectNoDifference(model.contextMenu(for: "a").isMarkDisabled, true)
     }

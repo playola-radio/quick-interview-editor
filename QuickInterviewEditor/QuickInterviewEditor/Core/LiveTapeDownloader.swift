@@ -12,8 +12,13 @@ struct LiveTapeDownloader: Sendable {
   /// writes to its file continuously, and another instance of the app may be mid-download.
   static let staleStagingAge: TimeInterval = 24 * 60 * 60
 
+  /// Tries per download when the connection drops: S3 sometimes resets a TLS handshake
+  /// mid-burst, and a moment later the same request succeeds.
+  static let maxAttempts = 3
+
   let stagingDirectory: URL
   var makeConfiguration: @Sendable () -> URLSessionConfiguration = { .ephemeral }
+  var retryDelay: Duration = .seconds(2)
 
   // MARK: Download
 
@@ -61,8 +66,8 @@ struct LiveTapeDownloader: Sendable {
     }
 
     do {
-      let received = try await TapeDataTransfer.run(
-        url: source, configuration: makeConfiguration(), handle: handle, onProgress: onProgress)
+      let received = try await transferRetryingDroppedConnections(
+        from: source, into: handle, onProgress: onProgress)
       try handle.close()
       if let expected = received.expectedBytes, expected != received.receivedBytes {
         throw TapeDownloadError.incomplete(expected: expected, received: received.receivedBytes)
@@ -77,6 +82,32 @@ struct LiveTapeDownloader: Sendable {
       throw error
     }
   }
+
+  /// Each retry starts the staging file over, since the server sends the whole file again.
+  private func transferRetryingDroppedConnections(
+    from source: URL, into handle: FileHandle,
+    onProgress: @escaping @Sendable (TapeDownloadProgress) -> Void
+  ) async throws -> TapeDownloadProgress {
+    var attempt = 1
+    while true {
+      do {
+        return try await TapeDataTransfer.run(
+          url: source, configuration: makeConfiguration(), handle: handle, onProgress: onProgress)
+      } catch let error as URLError
+        where Self.droppedConnectionCodes.contains(error.code) && attempt < Self.maxAttempts
+      {
+        AppLog.playola.error(
+          "Sourcetape download attempt \(attempt) dropped (\(error.code.rawValue)); retrying")
+        attempt += 1
+        try await Task.sleep(for: retryDelay)
+        try handle.truncate(atOffset: 0)
+      }
+    }
+  }
+
+  private static let droppedConnectionCodes: Set<URLError.Code> = [
+    .networkConnectionLost, .secureConnectionFailed, .timedOut, .cannotConnectToHost,
+  ]
 
   /// Moves the finished staging file into place: an atomic replace when the destination
   /// already exists (a re-download), a move when it doesn't.
